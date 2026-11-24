@@ -17,6 +17,7 @@ export class BattleDbMapper {
         return {
             id: battle.id.value,
             playerIds: battle.playerIds.value.map((id: ProfileId) => id.value),
+            activePlayerIds: battle.activePlayerIds.map((id: ProfileId) => id.value),
             status: BattleStatusMapper.toPersistence(battle.status),
         };
     }
@@ -25,6 +26,7 @@ export class BattleDbMapper {
         return BattleEntity.create({
             id: new BattleId(battle.id),
             playerIds: new BattlePlayerIds(battle.playerIds.map((id: string) => new ProfileId(id))),
+            activePlayerIds: battle.activePlayerIds.map((id: string) => new ProfileId(id)),
             status: BattleStatusMapper.toDomain(battle.status),
             createdAt: battle.createdAt,
             updatedAt: battle.updatedAt,

@@ -1,6 +1,13 @@
 import BattleEntity from "./battle.entity";
 import BattleId from "./value-objects/battle-id.vo";
 import ProfileId from "../profile/value-objects/profile-id.vo";
+import BattleStatusEnum from "./enums/battle-status.enum";
+
+/** Результат присоединения: битва после входа и её статус до входа. */
+export type BattleJoinResult = {
+    battle: BattleEntity;
+    previousStatus: BattleStatusEnum;
+};
 
 export interface BattleRepository {
 
@@ -8,12 +15,23 @@ export interface BattleRepository {
 
     save(battle: BattleEntity): Promise<BattleEntity>;
 
-    join(profileId: ProfileId, battleId: BattleId): Promise<BattleEntity | null>;
+    /** Битва (CREATED или MATCHED), в которой игрок сейчас активен. */
+    findActiveByProfileId(profileId: ProfileId): Promise<BattleEntity | null>;
 
-    findCreatedByProfileId(profileId: ProfileId): Promise<Set<BattleEntity> | null>;
+    /** Самая старая неполная битва (CREATED или MATCHED), в которую игрок ещё не входил. */
+    findIncompleteForProfile(profileId: ProfileId): Promise<BattleEntity | null>;
 
-    findCreatedForProfile(profileId: ProfileId): Promise<BattleEntity | null>;
+    /** Атомарно посадить игрока в неполную битву; null — не получилось (заполнена, закончилась, уже входил). */
+    join(profileId: ProfileId, battleId: BattleId): Promise<BattleJoinResult | null>;
 
+    /** Откатить вход игрока (engine не принял добор). */
+    revertJoin(profileId: ProfileId, battleId: BattleId): Promise<void>;
+
+    /** Исключить ушедших игроков из активных: место освобождается для добора. */
+    removeActive(battleId: BattleId, profileIds: ProfileId[]): Promise<void>;
+
+    /** Перевести битву в терминальный статус. */
+    close(battleId: BattleId, status: BattleStatusEnum): Promise<void>;
 }
 
 export default BattleRepository;

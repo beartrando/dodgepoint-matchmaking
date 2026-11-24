@@ -13,8 +13,14 @@ import jobConfig from "../infrastructure/job/config";
 import messageConfig from "../infrastructure/message/configs/message.config";
 import messageProducersConfig from "../infrastructure/message/configs/producers.config";
 import PrismaBattleRepository from "../infrastructure/db/repositories/prisma-battle.repository";
+import domainBattleConfig from "../domain/battle/config/config";
 import BattleInitUseCase from "../application/use-cases/battle/battle-init";
 import MatchmakingHandler from "../infrastructure/grpc/handlers/matchmaking.handler";
+import OrchestrationClient from "../infrastructure/grpc/clients/orchestration.client";
+import BattleUpdatedUseCase from "../application/use-cases/battle/battle-updated";
+import BattleUpdatedConsumer from "../infrastructure/message/consumers/battle-updated.consumer";
+import BattleTerminatedConsumer from "../infrastructure/message/consumers/battle-terminated.consumer";
+import messageConsumersConfig from "../infrastructure/message/configs/consumers.config";
 
 function buildApplication() {
 
@@ -22,9 +28,34 @@ function buildApplication() {
     const jobService = new JobService(jobConfig, messageConfig, messageProducersConfig);
     const dbService = new DbService();
 
-    const battleRepository = new PrismaBattleRepository(dbService.client);
+    const battleRepository = new PrismaBattleRepository(
+        dbService.client,
+        domainBattleConfig.battleSize,
+        domainBattleConfig.battleStartSize,
+    );
 
-    const battleInitUseCase = new BattleInitUseCase(battleRepository, jobService, messageProducersConfig.matchmakingMatched);
+    const orchestrationClient = new OrchestrationClient(grpcConfig.serviceOrchestrationUrl);
+
+    const battleInitUseCase = new BattleInitUseCase(
+        battleRepository,
+        jobService,
+        orchestrationClient,
+        messageProducersConfig.matchmakingMatched,
+    );
+
+    // События engine: освобождение мест и завершение битв
+    const battleUpdatedUseCase = new BattleUpdatedUseCase(battleRepository);
+    const battleUpdatedConsumer = new BattleUpdatedConsumer(battleUpdatedUseCase);
+    const battleTerminatedConsumer = new BattleTerminatedConsumer(battleUpdatedUseCase);
+
+    messageService.addConsumer(
+        messageConsumersConfig.battleUpdated,
+        battleUpdatedConsumer.execute.bind(battleUpdatedConsumer),
+    );
+    messageService.addConsumer(
+        messageConsumersConfig.battleTerminated,
+        battleTerminatedConsumer.execute.bind(battleTerminatedConsumer),
+    );
 
     const healthUseCase = new HealthUseCase(dbService, messageService, jobService);
     const statusUseCase = new StatusUseCase();

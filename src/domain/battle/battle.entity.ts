@@ -7,6 +7,7 @@ import ProfileId from "../profile/value-objects/profile-id.vo";
 export type BattleEntityProps = {
     id?: BattleId;
     playerIds: BattlePlayerIds;
+    activePlayerIds?: ProfileId[];
     status?: BattleStatus;
     createdAt?: Date;
     updatedAt?: Date;
@@ -16,6 +17,8 @@ export class BattleEntity {
     constructor(
         readonly id: BattleId,
         readonly playerIds: BattlePlayerIds,
+        /** Игроки, которые сейчас в битве; ушедшие исключаются. */
+        readonly activePlayerIds: ProfileId[],
         public status: BattleStatus,
         readonly createdAt: Date,
         readonly updatedAt: Date,
@@ -28,6 +31,7 @@ export class BattleEntity {
         return new BattleEntity(
             props.id ?? BattleId.create(),
             props.playerIds,
+            props.activePlayerIds ?? [...props.playerIds.value],
             props.status ?? new BattleStatus(BattleStatusEnum.Created),
             props.createdAt ?? now,
             props.updatedAt ?? now,

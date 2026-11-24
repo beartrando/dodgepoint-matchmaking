@@ -1,49 +1,40 @@
 import {BattleStatus, PrismaClient} from "@prisma/client";
 
-import BattleRepository from "../../../domain/battle/battle.repository";
+import BattleRepository, {BattleJoinResult} from "../../../domain/battle/battle.repository";
 import BattleEntity from "../../../domain/battle/battle.entity";
 import BattleDbMapper from "../mappers/battle.mapper";
+import BattleStatusMapper from "../mappers/battle/status.mapper";
 import BattleId from "../../../domain/battle/value-objects/battle-id.vo";
 import ProfileId from "../../../domain/profile/value-objects/profile-id.vo";
+import BattleStatusEnum from "../../../domain/battle/enums/battle-status.enum";
+import BattleStatusVo from "../../../domain/battle/value-objects/battle-status.vo";
+
+/** Статусы битв в очереди: набирается (CREATED) или идёт (MATCHED). */
+const OPEN_STATUSES = [BattleStatus.Created, BattleStatus.Matched];
 
 export class PrismaBattleRepository implements BattleRepository {
 
     constructor(
         private readonly prisma: PrismaClient,
+        /** Размер комнаты (domainBattleConfig.battleSize). */
+        private readonly battleSize: number,
+        /** Сколько участников нужно для старта (domainBattleConfig.battleStartSize). */
+        private readonly battleStartSize: number,
     ) {
     }
 
-    async findById(
-        id: BattleId,
-    ): Promise<BattleEntity | null> {
+    async findById(id: BattleId): Promise<BattleEntity | null> {
+        const battle = await this.prisma.battle.findUnique({where: {id: id.value}});
 
-        const battle = await this.prisma.battle.findUnique({
-            where: {
-                id: id.value,
-            },
-        });
-
-        if (!battle) {
-            return null;
-        }
-
-        return BattleDbMapper.toDomain(battle);
+        return battle ? BattleDbMapper.toDomain(battle) : null;
     }
 
-    async save(
-        battle: BattleEntity,
-    ): Promise<BattleEntity> {
-
+    async save(battle: BattleEntity): Promise<BattleEntity> {
         const battleDb = BattleDbMapper.toPersistence(battle);
-        const {
-            id,
-            ...update
-        } = battleDb;
+        const {id, ...update} = battleDb;
 
         const result = await this.prisma.battle.upsert({
-            where: {
-                id: battleDb.id,
-            },
+            where: {id},
             create: battleDb,
             update,
         });
@@ -51,84 +42,114 @@ export class PrismaBattleRepository implements BattleRepository {
         return BattleDbMapper.toDomain(result);
     }
 
-    async findCreatedByProfileId(
-        profileId: ProfileId,
-    ): Promise<Set<BattleEntity> | null> {
-
-        const battles = await this.prisma.battle.findMany({
+    async findActiveByProfileId(profileId: ProfileId): Promise<BattleEntity | null> {
+        const battle = await this.prisma.battle.findFirst({
             where: {
-                playerIds: {
-                    has: profileId.value,
-                },
-                status: {
-                    in: [
-                        BattleStatus.Created,
-                    ],
-                },
+                status: {in: OPEN_STATUSES},
+                activePlayerIds: {has: profileId.value},
             },
+            orderBy: {createdAt: "desc"},
         });
 
-        if (battles.length === 0) {
-            return null;
-        }
-
-        return new Set(
-            battles.map(BattleDbMapper.toDomain),
-        );
+        return battle ? BattleDbMapper.toDomain(battle) : null;
     }
 
+    async findIncompleteForProfile(profileId: ProfileId): Promise<BattleEntity | null> {
+        const rows = await this.prisma.$queryRaw<Array<{ id: string }>>`
+            SELECT "id"
+            FROM "battles"
+            WHERE "status" IN (${BattleStatus.Created}::"BattleStatus", ${BattleStatus.Matched}::"BattleStatus")
+              AND cardinality("active_player_ids") < ${this.battleSize}
+              AND NOT (${profileId.value} = ANY("player_ids"))
+            ORDER BY "created_at" ASC
+            LIMIT 1
+        `;
 
-    async join(profileId: ProfileId, battleId: BattleId): Promise<BattleEntity | null> {
+        return rows.length ? this.findById(new BattleId(rows[0].id)) : null;
+    }
 
-        const updated = await this.prisma.battle.updateMany({
-            where: {
-                id: battleId.value,
-                status: BattleStatus.Created,
-            },
-            data: {
-                playerIds: {
-                    push: profileId.value,
-                },
-                status: BattleStatus.Matched,
-            },
-        });
+    /**
+     * Атомарный вход: игрок добавляется, только если битва в очереди, не заполнена
+     * и он в неё ещё не входил. Набравшая battleStartSize битва CREATED переходит в MATCHED.
+     */
+    async join(profileId: ProfileId, battleId: BattleId): Promise<BattleJoinResult | null> {
+        const rows = await this.prisma.$queryRaw<Array<{ previous_status: BattleStatus }>>`
+            WITH previous AS (
+                SELECT "id", "status"
+                FROM "battles"
+                WHERE "id" = ${battleId.value}
+                FOR UPDATE
+            )
+            UPDATE "battles" b
+            SET "player_ids" = array_append(b."player_ids", ${profileId.value}),
+                "active_player_ids" = array_append(b."active_player_ids", ${profileId.value}),
+                "status" = CASE
+                    WHEN b."status" = ${BattleStatus.Created}::"BattleStatus"
+                         AND cardinality(b."active_player_ids") + 1 >= ${this.battleStartSize}
+                        THEN ${BattleStatus.Matched}::"BattleStatus"
+                    ELSE b."status"
+                END,
+                "updated_at" = now()
+            FROM previous
+            WHERE b."id" = previous."id"
+              AND b."status" IN (${BattleStatus.Created}::"BattleStatus", ${BattleStatus.Matched}::"BattleStatus")
+              AND cardinality(b."active_player_ids") < ${this.battleSize}
+              AND NOT (${profileId.value} = ANY(b."player_ids"))
+            RETURNING previous."status" AS previous_status
+        `;
 
-        if (updated.count === 0) {
+        if (!rows.length) {
             return null;
         }
 
-        const battle = await this.prisma.battle.findUnique({
-            where: {
-                id: battleId.value,
-            },
-        });
+        const battle = await this.findById(battleId);
 
         if (!battle) {
             throw new Error("Battle disappeared after successful update.");
         }
 
-        return BattleDbMapper.toDomain(battle);
+        return {
+            battle,
+            previousStatus: BattleStatusMapper.toDomain(rows[0].previous_status).value,
+        };
     }
 
+    async revertJoin(profileId: ProfileId, battleId: BattleId): Promise<void> {
+        await this.prisma.$executeRaw`
+            UPDATE "battles"
+            SET "player_ids" = array_remove("player_ids", ${profileId.value}),
+                "active_player_ids" = array_remove("active_player_ids", ${profileId.value}),
+                "updated_at" = now()
+            WHERE "id" = ${battleId.value}
+        `;
+    }
 
-    async findCreatedForProfile(profileId: ProfileId): Promise<BattleEntity | null> {
-
-        const battle = await this.prisma.battle.findFirst({
-            where: {
-                status: BattleStatus.Created,
-                NOT: {
-                    playerIds: {
-                        has: profileId.value,
-                    },
-                },
-            },
-        });
-
-        if (!battle) {
-            return null;
+    async removeActive(battleId: BattleId, profileIds: ProfileId[]): Promise<void> {
+        if (!profileIds.length) {
+            return;
         }
 
-        return BattleDbMapper.toDomain(battle);
+        await this.prisma.$executeRaw`
+            UPDATE "battles"
+            SET "active_player_ids" = ARRAY(
+                    SELECT unnest("active_player_ids")
+                    EXCEPT
+                    SELECT unnest(${profileIds.map(id => id.value)}::text[])
+                ),
+                "updated_at" = now()
+            WHERE "id" = ${battleId.value}
+              AND "active_player_ids" && ${profileIds.map(id => id.value)}::text[]
+        `;
+    }
+
+    async close(battleId: BattleId, status: BattleStatusEnum): Promise<void> {
+        await this.prisma.battle.updateMany({
+            where: {id: battleId.value, status: {in: OPEN_STATUSES}},
+            data: {
+                status: BattleStatusMapper.toPersistence(BattleStatusVo.create(status)),
+                activePlayerIds: [],
+            },
+        });
     }
 }
 

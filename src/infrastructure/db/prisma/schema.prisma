@@ -19,12 +19,17 @@ enum BattleStatus {
   TimeOut
 }
 
+// Битва в очереди matchmaking. CREATED — набирается до старта, MATCHED — идёт в engine;
+// пока active_player_ids меньше размера битвы, она неполная и в неё добираются игроки.
 model Battle {
-  id         String            @id @default(uuid())
-  playerIds  String[]          @map("player_ids")
-  status     BattleStatus      @map("status")
-  createdAt  DateTime          @default(now()) @map("created_at")
-  updatedAt  DateTime          @updatedAt @map("updated_at")
+  id              String       @id @default(uuid())
+  // Все игроки, когда-либо входившие в битву (повторный вход запрещён).
+  playerIds       String[]     @map("player_ids")
+  // Игроки, которые сейчас в битве; ушедшие (выход, выбывание) удаляются.
+  activePlayerIds String[]     @default([]) @map("active_player_ids")
+  status          BattleStatus @map("status")
+  createdAt       DateTime     @default(now()) @map("created_at")
+  updatedAt       DateTime     @updatedAt @map("updated_at")
 
   @@map("battles")
 }
