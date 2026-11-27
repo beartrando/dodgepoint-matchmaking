@@ -70,18 +70,22 @@ export class PrismaBattleRepository implements BattleRepository {
 
     /**
      * Атомарный вход: игрок добавляется, только если битва в очереди, не заполнена
-     * и он в неё ещё не входил. Набравшая battleStartSize битва CREATED переходит в MATCHED.
+     * и он в ней сейчас не активен. Выбывший или ушедший возвращается: в историю
+     * (player_ids) повторно не пишется. Набравшая battleStartSize битва CREATED переходит в MATCHED.
      */
     async join(profileId: ProfileId, battleId: BattleId): Promise<BattleJoinResult | null> {
-        const rows = await this.prisma.$queryRaw<Array<{ previous_status: BattleStatus }>>`
+        const rows = await this.prisma.$queryRaw<Array<{ previous_status: BattleStatus; rejoined: boolean }>>`
             WITH previous AS (
-                SELECT "id", "status"
+                SELECT "id", "status", ${profileId.value} = ANY("player_ids") AS "rejoined"
                 FROM "battles"
                 WHERE "id" = ${battleId.value}
                 FOR UPDATE
             )
             UPDATE "battles" b
-            SET "player_ids" = array_append(b."player_ids", ${profileId.value}),
+            SET "player_ids" = CASE
+                    WHEN previous."rejoined" THEN b."player_ids"
+                    ELSE array_append(b."player_ids", ${profileId.value})
+                END,
                 "active_player_ids" = array_append(b."active_player_ids", ${profileId.value}),
                 "status" = CASE
                     WHEN b."status" = ${BattleStatus.Created}::"BattleStatus"
@@ -94,8 +98,8 @@ export class PrismaBattleRepository implements BattleRepository {
             WHERE b."id" = previous."id"
               AND b."status" IN (${BattleStatus.Created}::"BattleStatus", ${BattleStatus.Matched}::"BattleStatus")
               AND cardinality(b."active_player_ids") < ${this.battleSize}
-              AND NOT (${profileId.value} = ANY(b."player_ids"))
-            RETURNING previous."status" AS previous_status
+              AND NOT (${profileId.value} = ANY(b."active_player_ids"))
+            RETURNING previous."status" AS previous_status, previous."rejoined" AS rejoined
         `;
 
         if (!rows.length) {
@@ -111,13 +115,17 @@ export class PrismaBattleRepository implements BattleRepository {
         return {
             battle,
             previousStatus: BattleStatusMapper.toDomain(rows[0].previous_status).value,
+            rejoined: rows[0].rejoined,
         };
     }
 
-    async revertJoin(profileId: ProfileId, battleId: BattleId): Promise<void> {
+    async revertJoin(profileId: ProfileId, battleId: BattleId, rejoined: boolean): Promise<void> {
         await this.prisma.$executeRaw`
             UPDATE "battles"
-            SET "player_ids" = array_remove("player_ids", ${profileId.value}),
+            SET "player_ids" = CASE
+                    WHEN ${rejoined} THEN "player_ids"
+                    ELSE array_remove("player_ids", ${profileId.value})
+                END,
                 "active_player_ids" = array_remove("active_player_ids", ${profileId.value}),
                 "updated_at" = now()
             WHERE "id" = ${battleId.value}

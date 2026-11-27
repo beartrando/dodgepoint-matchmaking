@@ -1,169 +1,93 @@
 import BattleInitUseCase from "./battle-init";
 import BattleEntity from "../../../domain/battle/battle.entity";
 import BattleStatusEnum from "../../../domain/battle/enums/battle-status.enum";
+import BattleStatus from "../../../domain/battle/value-objects/battle-status.vo";
+import BattlePlayerIds from "../../../domain/battle/value-objects/battle-player-ids.vo";
 import BattleId from "../../../domain/battle/value-objects/battle-id.vo";
 import ProfileId from "../../../domain/profile/value-objects/profile-id.vo";
 import BattleRepository from "../../../domain/battle/battle.repository";
 import JobService from "../../../infrastructure/job/service";
+import OrchestrationClient from "../../../infrastructure/grpc/clients/orchestration.client";
 import {NotFoundError} from "@shared/errors";
 
-const MATCHMAKING_MATCHED_TOPIC = 'matchmaking.matched';
+jest.mock("@shared/logger", () => ({
+    __esModule: true,
+    default: {log: jest.fn(), info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn()},
+}));
 
-function makeBattle(id: string, players: string[], status: BattleStatusEnum): BattleEntity {
-    return BattleEntity.create({
-        id: new BattleId(id),
-        playerIds: {value: players.map((p) => new ProfileId(p))} as any,
-        status: {value: status, equals: (other: any) => other.value === status} as any,
+const BOT = new ProfileId("bot");
+const PLAYER = new ProfileId("player");
+const BATTLE_ID = new BattleId("battle-1");
+
+const battle = (players: ProfileId[], active: ProfileId[], status = BattleStatusEnum.Matched): BattleEntity =>
+    BattleEntity.create({
+        id: BATTLE_ID,
+        playerIds: new BattlePlayerIds(players),
+        activePlayerIds: active,
+        status: new BattleStatus(status),
     });
-}
 
-function makeProfile(id: string): ProfileId {
-    return new ProfileId(id);
-}
-
-describe('BattleInitUseCase', () => {
-    let useCase: BattleInitUseCase;
+describe("BattleInitUseCase: вход по battleId", () => {
     let repository: jest.Mocked<BattleRepository>;
-    let jobService: jest.Mocked<JobService>;
+    let orchestration: jest.Mocked<OrchestrationClient>;
+    let useCase: BattleInitUseCase;
 
     beforeEach(() => {
         repository = {
             findById: jest.fn(),
             save: jest.fn(),
+            findActiveByProfileId: jest.fn(),
+            findIncompleteForProfile: jest.fn(),
             join: jest.fn(),
-            findCreatedByProfileId: jest.fn(),
-            findCreatedForProfile: jest.fn(),
-        } as unknown as jest.Mocked<BattleRepository>;
-
-        jobService = {
-            enqueue: jest.fn(),
-        } as unknown as jest.Mocked<JobService>;
-
-        useCase = new BattleInitUseCase(repository, jobService, MATCHMAKING_MATCHED_TOPIC);
+            revertJoin: jest.fn(),
+            removeActive: jest.fn(),
+            close: jest.fn(),
+        };
+        orchestration = {joinBattle: jest.fn()} as unknown as jest.Mocked<OrchestrationClient>;
+        useCase = new BattleInitUseCase(
+            repository,
+            {enqueue: jest.fn()} as unknown as JobService,
+            orchestration,
+            "matchmaking.matched",
+        );
     });
 
-    describe('создание нового баттла', () => {
-        it('создаёт новый CREATED-баттл, если у игрока нет активных и чужих свободных нет', async () => {
-            const profileId = makeProfile('profile-1');
-            const created = makeBattle('battle-new', ['profile-1'], BattleStatusEnum.Created);
+    it("возвращает битву, если игрок в ней уже активен, без повторного входа", async () => {
+        const current = battle([PLAYER, BOT], [PLAYER, BOT]);
+        repository.findById.mockResolvedValue(current);
 
-            repository.findCreatedByProfileId.mockResolvedValue(null);
-            repository.findCreatedForProfile.mockResolvedValue(null);
-            repository.save.mockResolvedValue(created);
-
-            const result = await useCase.execute(profileId);
-
-            expect(repository.save).toHaveBeenCalledTimes(1);
-            expect(result.id.value).toBe('battle-new');
-            expect(result.status.value).toBe(BattleStatusEnum.Created);
-            expect(jobService.enqueue).not.toHaveBeenCalled();
-        });
-
-        it('не публикует matchmaking.matched при создании (статус Created)', async () => {
-            repository.findCreatedByProfileId.mockResolvedValue(null);
-            repository.findCreatedForProfile.mockResolvedValue(null);
-            repository.save.mockImplementation(async (battle) => battle);
-
-            await useCase.execute(makeProfile('profile-1'));
-
-            expect(jobService.enqueue).not.toHaveBeenCalled();
-        });
+        await expect(useCase.execute(BOT, BATTLE_ID)).resolves.toBe(current);
+        expect(repository.join).not.toHaveBeenCalled();
     });
 
-    describe('возврат существующего баттла', () => {
-        it('возвращает свой CREATED-баттл без создания нового', async () => {
-            const existing = makeBattle('battle-mine', ['profile-1'], BattleStatusEnum.Created);
+    it("выбывший возвращается в идущую битву через engine.Join", async () => {
+        const before = battle([PLAYER, BOT], [PLAYER]);
+        const after = battle([PLAYER, BOT], [PLAYER, BOT]);
+        repository.findById.mockResolvedValue(before);
+        repository.join.mockResolvedValue({battle: after, previousStatus: BattleStatusEnum.Matched, rejoined: true});
+        orchestration.joinBattle.mockResolvedValue({battle: {id: BATTLE_ID.value}} as never);
 
-            repository.findCreatedByProfileId.mockResolvedValue(new Set([existing]));
-
-            const result = await useCase.execute(makeProfile('profile-1'));
-
-            expect(result.id.value).toBe('battle-mine');
-            expect(repository.save).not.toHaveBeenCalled();
-            expect(repository.findCreatedForProfile).not.toHaveBeenCalled();
-        });
+        await expect(useCase.execute(BOT, BATTLE_ID)).resolves.toBe(after);
+        expect(orchestration.joinBattle).toHaveBeenCalledWith(
+            expect.objectContaining({battleId: BATTLE_ID.value, profileId: BOT.value}),
+        );
+        expect(repository.revertJoin).not.toHaveBeenCalled();
     });
 
-    describe('join по battleId', () => {
-        it('присоединяется к указанному баттлу и публикует matchmaking.matched как TracedBattle', async () => {
-            const matched = makeBattle('battle-1', ['profile-1', 'profile-2'], BattleStatusEnum.Matched);
+    it("если engine не принял возврат — откат сохраняет игрока в истории битвы", async () => {
+        const after = battle([PLAYER, BOT], [PLAYER, BOT]);
+        repository.findById.mockResolvedValue(battle([PLAYER, BOT], [PLAYER]));
+        repository.join.mockResolvedValue({battle: after, previousStatus: BattleStatusEnum.Matched, rejoined: true});
+        orchestration.joinBattle.mockResolvedValue(null);
 
-            repository.join.mockResolvedValue(matched);
-
-            const result = await useCase.execute(makeProfile('profile-2'), new BattleId('battle-1'));
-
-            expect(repository.join).toHaveBeenCalledWith(
-                expect.objectContaining({value: 'profile-2'}),
-                expect.objectContaining({value: 'battle-1'}),
-            );
-            expect(result.status.value).toBe(BattleStatusEnum.Matched);
-            expect(jobService.enqueue).toHaveBeenCalledWith(
-                MATCHMAKING_MATCHED_TOPIC,
-                expect.objectContaining({id: 'battle-1'}),
-            );
-        });
-
-        it('публикует баттл при join', async () => {
-            const matched = makeBattle('battle-1', ['profile-1', 'profile-2'], BattleStatusEnum.Matched);
-
-            repository.join.mockResolvedValue(matched);
-
-            await useCase.execute(makeProfile('profile-2'), new BattleId('battle-1'));
-
-            expect(jobService.enqueue).toHaveBeenCalledWith(
-                MATCHMAKING_MATCHED_TOPIC,
-                expect.objectContaining({id: 'battle-1'}),
-            );
-        });
-
-        it('бросает NotFoundError, если баттл не найден', async () => {
-            repository.join.mockResolvedValue(null);
-
-            await expect(
-                useCase.execute(makeProfile('profile-2'), new BattleId('battle-x')),
-            ).rejects.toThrow(NotFoundError);
-            expect(jobService.enqueue).not.toHaveBeenCalled();
-        });
-
-        it('бросает NotFoundError, если join упал с ошибкой', async () => {
-            repository.join.mockRejectedValue(new Error('db down'));
-
-            await expect(
-                useCase.execute(makeProfile('profile-2'), new BattleId('battle-x')),
-            ).rejects.toThrow(NotFoundError);
-        });
+        await expect(useCase.execute(BOT, BATTLE_ID)).rejects.toBeInstanceOf(NotFoundError);
+        expect(repository.revertJoin).toHaveBeenCalledWith(BOT, after.id, true);
     });
 
-    describe('join к чужому CREATED-баттлу с ретраями', () => {
-        it('присоединяется к чужому баттлу с первой попытки', async () => {
-            const somebodies = makeBattle('battle-other', ['profile-9'], BattleStatusEnum.Created);
-            const matched = makeBattle('battle-other', ['profile-9', 'profile-1'], BattleStatusEnum.Matched);
+    it("если битва недоступна (заполнена или закончилась) — NotFoundError", async () => {
+        repository.findById.mockResolvedValue(battle([PLAYER, BOT], [PLAYER]));
+        repository.join.mockResolvedValue(null);
 
-            repository.findCreatedByProfileId.mockResolvedValue(null);
-            repository.findCreatedForProfile.mockResolvedValue(somebodies);
-            repository.join.mockResolvedValue(matched);
-
-            const result = await useCase.execute(makeProfile('profile-1'));
-
-            expect(result.status.value).toBe(BattleStatusEnum.Matched);
-            expect(repository.findCreatedForProfile).toHaveBeenCalledTimes(1);
-            expect(repository.save).not.toHaveBeenCalled();
-            expect(jobService.enqueue).toHaveBeenCalledTimes(1);
-        });
-
-        it('создаёт новый баттл, если join не удаётся (устаревший чужой CREATED)', async () => {
-            const stale = makeBattle('battle-stale', ['profile-9'], BattleStatusEnum.Created);
-            const created = makeBattle('battle-new', ['profile-1'], BattleStatusEnum.Created);
-
-            repository.findCreatedByProfileId.mockResolvedValue(null);
-            repository.findCreatedForProfile.mockResolvedValue(stale);
-            repository.join.mockResolvedValue(null);
-            repository.save.mockResolvedValue(created);
-
-            const result = await useCase.execute(makeProfile('profile-1'));
-
-            expect(repository.join).toHaveBeenCalledTimes(3);
-            expect(result.id.value).toBe('battle-new');
-        });
+        await expect(useCase.execute(BOT, BATTLE_ID)).rejects.toBeInstanceOf(NotFoundError);
     });
 });

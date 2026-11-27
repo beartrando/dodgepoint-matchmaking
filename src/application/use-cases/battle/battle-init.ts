@@ -16,7 +16,8 @@ const JOIN_ATTEMPTS = 3;
  * Подбор битвы для игрока. Matchmaking держит очередь неполных битв
  * (набирающихся CREATED и идущих MATCHED) и докидывает в них игроков по мере поступления.
  *
- *  1. Если указан battleId — вход именно в эту битву.
+ *  1. Если указан battleId — вход именно в эту битву (если игрок уже активен в ней —
+ *     она возвращается; выбывший или ушедший возвращается в неё как новый участник).
  *  2. Если игрок уже активен в битве — она и возвращается.
  *  3. Иначе — вход в самую старую неполную битву, где игрок ещё не был.
  *  4. Если таких нет — создаётся новая битва.
@@ -36,6 +37,12 @@ export class BattleInitUseCase {
 
     async execute(profileId: ProfileId, battleId?: BattleId | null): Promise<BattleEntity> {
         if (battleId) {
+            const existing = await this.battleRepository.findById(battleId);
+
+            if (existing?.activePlayerIds.some(id => id.equals(profileId))) {
+                return existing;
+            }
+
             const battle = await this.join(profileId, battleId);
 
             if (!battle) {
@@ -75,10 +82,10 @@ export class BattleInitUseCase {
             return null;
         }
 
-        const {battle, previousStatus} = result;
+        const {battle, previousStatus, rejoined} = result;
 
         if (previousStatus === BattleStatusEnum.Matched) {
-            return this.joinRunning(profileId, battle);
+            return this.joinRunning(profileId, battle, rejoined);
         }
 
         if (battle.status.value === BattleStatusEnum.Matched) {
@@ -92,7 +99,7 @@ export class BattleInitUseCase {
     }
 
     /** Добор в идущую битву: если engine не принял игрока, вход откатывается. */
-    private async joinRunning(profileId: ProfileId, battle: BattleEntity): Promise<BattleEntity | null> {
+    private async joinRunning(profileId: ProfileId, battle: BattleEntity, rejoined: boolean): Promise<BattleEntity | null> {
         try {
             const response = await this.orchestrationClient.joinBattle(engineProto.BattleJoinRequest.create({
                 battleId: battle.id.value,
@@ -108,7 +115,7 @@ export class BattleInitUseCase {
             logger.error({err}, `join to running battle ${battle.id.value} failed`);
         }
 
-        await this.battleRepository.revertJoin(profileId, battle.id);
+        await this.battleRepository.revertJoin(profileId, battle.id, rejoined);
 
         return null;
     }
