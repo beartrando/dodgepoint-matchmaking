@@ -4,7 +4,11 @@ import BattleUpdatedUseCase from "../../../application/use-cases/battle/battle-u
 import BattleId from "../../../domain/battle/value-objects/battle-id.vo";
 import BattleStatusEnum from "../../../domain/battle/enums/battle-status.enum";
 
-/** engine.battle_terminated → битва убирается из очереди добора. */
+/**
+ * engine.battle_terminated → битва убирается из очереди добора. Причина (завершение
+ * или отмена) здесь неизвестна, поэтому битва закрывается как CANCELLED; итоговый
+ * FINISHED приходит в engine.battle_updated и по приоритету перезаписывает CANCELLED.
+ */
 export class BattleTerminatedConsumer implements UseCaseInterface<{ battleId: string }> {
     constructor(
         private readonly battleUpdatedUseCase: BattleUpdatedUseCase,
@@ -19,7 +23,7 @@ export class BattleTerminatedConsumer implements UseCaseInterface<{ battleId: st
 
             await this.battleUpdatedUseCase.execute({
                 battleId: new BattleId(message.battleId),
-                status: BattleStatusEnum.Finished,
+                status: BattleStatusEnum.Cancelled,
                 departedIds: [],
             });
         } catch (error) {

@@ -3,6 +3,7 @@ import GrpcService from "../infrastructure/grpc/service";
 import DbService from "../infrastructure/db/service";
 import JobService from "../infrastructure/job/service";
 import MessageService from "../infrastructure/message/service";
+import QueueSweeper from "../infrastructure/queue/queue-sweeper";
 
 export class Application {
     constructor(
@@ -10,6 +11,7 @@ export class Application {
         private readonly dbService: DbService,
         private readonly jobService: JobService,
         private readonly messageService: MessageService,
+        private readonly queueSweeper: QueueSweeper,
     ) {
     }
 
@@ -30,6 +32,7 @@ export class Application {
             await this.jobService.start();
             await this.dbService.start();
             await this.grpcService.start();
+            this.queueSweeper.start();
             logger.info(
                 '🚀 Matchmaking service started',
             );
@@ -43,6 +46,7 @@ export class Application {
     }
 
     async stop() {
+        this.queueSweeper.stop();
         await this.grpcService.stop();
         await this.dbService.stop();
         await this.jobService.stop();

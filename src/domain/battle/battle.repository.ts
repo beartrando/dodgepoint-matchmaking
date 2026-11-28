@@ -38,8 +38,24 @@ export interface BattleRepository {
     /** Исключить ушедших игроков из активных: место освобождается для добора. */
     removeActive(battleId: BattleId, profileIds: ProfileId[]): Promise<void>;
 
-    /** Перевести битву в терминальный статус. */
+    /**
+     * Перевести битву в терминальный статус с учётом приоритета статусов
+     * (BattleStatus.overwritableStatuses): FINISHED главнее CANCELLED и TIMEOUT.
+     */
     close(battleId: BattleId, status: BattleStatusEnum): Promise<void>;
+
+    /**
+     * Убрать игрока из активных в набирающейся (CREATED) битве (в истории player_ids
+     * он остаётся); опустевшая битва отменяется.
+     * Идущие битвы не трогаются. true — игрок был в очереди этой битвы.
+     */
+    leaveQueue(profileId: ProfileId, battleId: BattleId): Promise<boolean>;
+
+    /** Heartbeat: отметить, что игроки ждут в своих набирающихся битвах. */
+    touchQueue(presences: Array<{ battleId: BattleId; profileId: ProfileId }>): Promise<void>;
+
+    /** Набирающиеся битвы без heartbeat с момента since переводятся в TIMEOUT; возвращаются их id. */
+    expireQueue(since: Date): Promise<BattleId[]>;
 }
 
 export default BattleRepository;

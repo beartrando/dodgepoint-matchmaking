@@ -8,6 +8,13 @@ const intEnv = (name: string, fallback: number): number => {
     return value;
 };
 
+const queueTtl = intEnv("MATCHMAKING_QUEUE_TTL", 90);
+const queueSweepInterval = intEnv("MATCHMAKING_QUEUE_SWEEP_INTERVAL", 15);
+
+if (queueTtl <= 0 || queueSweepInterval <= 0) {
+    throw new Error("MATCHMAKING_QUEUE_TTL and MATCHMAKING_QUEUE_SWEEP_INTERVAL must be positive");
+}
+
 const battleSize = intEnv("MATCHMAKING_BATTLE_SIZE", 2);
 const battleStartSize = intEnv("MATCHMAKING_BATTLE_START_SIZE", 2);
 
@@ -27,6 +34,13 @@ export const domainBattleConfig = {
     battleSize,
     /** Сколько участников нужно для старта: при наборе битва уходит в engine (MATCHED). */
     battleStartSize,
+    /**
+     * Срок жизни набирающейся битвы (CREATED) без heartbeat от ожидающего игрока, с.
+     * streaming шлёт heartbeat (Touch) за всех игроков на связи; брошенная битва истекает (TIMEOUT).
+     */
+    queueTtl,
+    /** Как часто, с, проверять очередь на брошенные битвы. */
+    queueSweepInterval,
 };
 
 export default domainBattleConfig;

@@ -15,6 +15,10 @@ import messageProducersConfig from "../infrastructure/message/configs/producers.
 import PrismaBattleRepository from "../infrastructure/db/repositories/prisma-battle.repository";
 import domainBattleConfig from "../domain/battle/config/config";
 import BattleInitUseCase from "../application/use-cases/battle/battle-init";
+import BattleLeaveQueueUseCase from "../application/use-cases/battle/battle-leave-queue";
+import BattleTouchQueueUseCase from "../application/use-cases/battle/battle-touch-queue";
+import BattleExpireQueueUseCase from "../application/use-cases/battle/battle-expire-queue";
+import QueueSweeper from "../infrastructure/queue/queue-sweeper";
 import MatchmakingHandler from "../infrastructure/grpc/handlers/matchmaking.handler";
 import OrchestrationClient from "../infrastructure/grpc/clients/orchestration.client";
 import BattleUpdatedUseCase from "../application/use-cases/battle/battle-updated";
@@ -63,11 +67,20 @@ function buildApplication() {
     const readyzUseCase = new ReadyzUseCase();
 
     const healthHandler = new HealthHandler(healthUseCase, statusUseCase, livezUseCase, readyzUseCase);
-    const matchmakingHandler = new MatchmakingHandler(battleInitUseCase);
+    const matchmakingHandler = new MatchmakingHandler(
+        battleInitUseCase,
+        new BattleLeaveQueueUseCase(battleRepository),
+        new BattleTouchQueueUseCase(battleRepository),
+    );
+
+    const queueSweeper = new QueueSweeper(
+        new BattleExpireQueueUseCase(battleRepository, domainBattleConfig.queueTtl),
+        domainBattleConfig.queueSweepInterval,
+    );
 
     const grpcService = new GrpcService(grpcConfig.port, healthHandler, matchmakingHandler);
 
-    return new Application(grpcService, dbService, jobService, messageService);
+    return new Application(grpcService, dbService, jobService, messageService, queueSweeper);
 }
 
 export default buildApplication;

@@ -151,13 +151,71 @@ export class PrismaBattleRepository implements BattleRepository {
     }
 
     async close(battleId: BattleId, status: BattleStatusEnum): Promise<void> {
+        const target = BattleStatusVo.create(status);
+
         await this.prisma.battle.updateMany({
-            where: {id: battleId.value, status: {in: OPEN_STATUSES}},
+            where: {
+                id: battleId.value,
+                status: {
+                    in: target.overwritableStatuses()
+                        .map(value => BattleStatusMapper.toPersistence(BattleStatusVo.create(value))),
+                },
+            },
             data: {
-                status: BattleStatusMapper.toPersistence(BattleStatusVo.create(status)),
+                status: BattleStatusMapper.toPersistence(target),
                 activePlayerIds: [],
             },
         });
+    }
+
+    async leaveQueue(profileId: ProfileId, battleId: BattleId): Promise<boolean> {
+        const count = await this.prisma.$executeRaw`
+            UPDATE "battles"
+            SET "active_player_ids" = array_remove("active_player_ids", ${profileId.value}),
+                "status" = CASE
+                    WHEN cardinality(array_remove("active_player_ids", ${profileId.value})) = 0
+                        THEN ${BattleStatus.Cancelled}::"BattleStatus"
+                    ELSE "status"
+                END,
+                "updated_at" = now()
+            WHERE "id" = ${battleId.value}
+              AND "status" = ${BattleStatus.Created}::"BattleStatus"
+              AND ${profileId.value} = ANY("active_player_ids")
+        `;
+
+        return count > 0;
+    }
+
+    async touchQueue(presences: Array<{ battleId: BattleId; profileId: ProfileId }>): Promise<void> {
+        if (!presences.length) {
+            return;
+        }
+
+        await this.prisma.$executeRaw`
+            UPDATE "battles" b
+            SET "updated_at" = now()
+            FROM unnest(
+                ${presences.map(p => p.battleId.value)}::text[],
+                ${presences.map(p => p.profileId.value)}::text[]
+            ) AS t("battle_id", "profile_id")
+            WHERE b."id" = t."battle_id"
+              AND b."status" = ${BattleStatus.Created}::"BattleStatus"
+              AND t."profile_id" = ANY(b."active_player_ids")
+        `;
+    }
+
+    async expireQueue(since: Date): Promise<BattleId[]> {
+        const rows = await this.prisma.$queryRaw<Array<{ id: string }>>`
+            UPDATE "battles"
+            SET "status" = ${BattleStatus.TimeOut}::"BattleStatus",
+                "active_player_ids" = '{}',
+                "updated_at" = now()
+            WHERE "status" = ${BattleStatus.Created}::"BattleStatus"
+              AND "updated_at" < ${since}
+            RETURNING "id"
+        `;
+
+        return rows.map(row => new BattleId(row.id));
     }
 }
 
