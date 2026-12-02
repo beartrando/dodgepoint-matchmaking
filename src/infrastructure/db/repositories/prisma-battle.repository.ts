@@ -12,6 +12,9 @@ import BattleStatusVo from "../../../domain/battle/value-objects/battle-status.v
 /** Статусы битв в очереди: набирается (CREATED) или идёт (MATCHED). */
 const OPEN_STATUSES = [BattleStatus.Created, BattleStatus.Matched];
 
+/** Ключ pg_advisory_xact_lock, которым сериализуется создание битв. */
+const CREATE_BATTLE_LOCK_KEY = 0x6d6d_6261; // "mmba"
+
 export class PrismaBattleRepository implements BattleRepository {
 
     constructor(
@@ -55,7 +58,35 @@ export class PrismaBattleRepository implements BattleRepository {
     }
 
     async findIncompleteForProfile(profileId: ProfileId): Promise<BattleEntity | null> {
-        const rows = await this.prisma.$queryRaw<Array<{ id: string }>>`
+        const id = await this.incompleteIdForProfile(this.prisma, profileId);
+
+        return id ? this.findById(new BattleId(id)) : null;
+    }
+
+    /**
+     * Создание битвы сериализовано advisory-локом: два одновременных Init при пустой
+     * очереди не создают две битвы — второй после лока видит битву первого и получает null.
+     */
+    async createIfNoIncomplete(battle: BattleEntity, profileId: ProfileId): Promise<BattleEntity | null> {
+        return this.prisma.$transaction(async tx => {
+            await tx.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock(${CREATE_BATTLE_LOCK_KEY}::bigint)`;
+
+            if (await this.incompleteIdForProfile(tx, profileId)) {
+                return null;
+            }
+
+            const created = await tx.battle.create({data: BattleDbMapper.toPersistence(battle)});
+
+            return BattleDbMapper.toDomain(created);
+        });
+    }
+
+    /** Самая старая неполная битва в очереди, где игрок ещё не был. */
+    private async incompleteIdForProfile(
+        client: Pick<PrismaClient, "$queryRaw">,
+        profileId: ProfileId,
+    ): Promise<string | null> {
+        const rows = await client.$queryRaw<Array<{ id: string }>>`
             SELECT "id"
             FROM "battles"
             WHERE "status" IN (${BattleStatus.Created}::"BattleStatus", ${BattleStatus.Matched}::"BattleStatus")
@@ -65,7 +96,7 @@ export class PrismaBattleRepository implements BattleRepository {
             LIMIT 1
         `;
 
-        return rows.length ? this.findById(new BattleId(rows[0].id)) : null;
+        return rows[0]?.id ?? null;
     }
 
     /**

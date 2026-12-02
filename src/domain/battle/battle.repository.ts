@@ -24,6 +24,13 @@ export interface BattleRepository {
     findIncompleteForProfile(profileId: ProfileId): Promise<BattleEntity | null>;
 
     /**
+     * Создать битву, только если для игрока нет неполной битвы. Проверка и создание
+     * сериализованы между экземплярами: null — неполная битва появилась (её создал
+     * параллельный Init), в неё нужно входить.
+     */
+    createIfNoIncomplete(battle: BattleEntity, profileId: ProfileId): Promise<BattleEntity | null>;
+
+    /**
      * Атомарно посадить игрока в неполную битву; null — не получилось (заполнена,
      * закончилась, игрок в ней уже активен). Выбывший или ушедший может вернуться.
      */

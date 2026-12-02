@@ -10,7 +10,13 @@ import BattleStatusEnum from "../../../domain/battle/enums/battle-status.enum";
 import ProfileId from "../../../domain/profile/value-objects/profile-id.vo";
 import BattleId from "../../../domain/battle/value-objects/battle-id.vo";
 
+/** Сколько неудачных входов (битву заняли, engine отказал) допускается до создания своей битвы. */
 const JOIN_ATTEMPTS = 3;
+/**
+ * Предел раундов «найти неполную → войти или создать». Отказ в создании (битву создал
+ * параллельный Init) неудачей входа не считается, раунды ограничивают цикл при всплеске.
+ */
+const MAX_ROUNDS = 10;
 
 /**
  * Подбор битвы для игрока. Matchmaking держит очередь неполных битв
@@ -20,7 +26,10 @@ const JOIN_ATTEMPTS = 3;
  *     она возвращается; выбывший или ушедший возвращается в неё как новый участник).
  *  2. Если игрок уже активен в битве — она и возвращается.
  *  3. Иначе — вход в самую старую неполную битву, где игрок ещё не был.
- *  4. Если таких нет — создаётся новая битва.
+ *  4. Если таких нет — создаётся новая битва. Создание сериализовано
+ *     (createIfNoIncomplete): если параллельный Init уже создал битву, игрок входит в неё.
+ *     Если войти так и не удалось (JOIN_ATTEMPTS неудачных входов или MAX_ROUNDS раундов),
+ *     битва создаётся без проверки.
  *
  * При входе: битва CREATED, набравшая battleStartSize, уходит в engine
  * (matchmaking.matched) и стартует; в идущую битву игрок добавляется
@@ -58,17 +67,26 @@ export class BattleInitUseCase {
             return current;
         }
 
-        for (let attempt = 0; attempt < JOIN_ATTEMPTS; attempt++) {
+        let failedJoins = 0;
+
+        for (let round = 0; round < MAX_ROUNDS && failedJoins < JOIN_ATTEMPTS; round++) {
             const candidate = await this.battleRepository.findIncompleteForProfile(profileId);
 
-            if (!candidate) {
-                break;
+            if (candidate) {
+                const battle = await this.join(profileId, candidate.id);
+
+                if (battle) {
+                    return battle;
+                }
+
+                failedJoins++;
+                continue;
             }
 
-            const battle = await this.join(profileId, candidate.id);
+            const created = await this.battleRepository.createIfNoIncomplete(BattleEntity.createNew(profileId), profileId);
 
-            if (battle) {
-                return battle;
+            if (created) {
+                return created;
             }
         }
 

@@ -15,7 +15,7 @@ if (queueTtl <= 0 || queueSweepInterval <= 0) {
     throw new Error("MATCHMAKING_QUEUE_TTL and MATCHMAKING_QUEUE_SWEEP_INTERVAL must be positive");
 }
 
-const battleSize = intEnv("MATCHMAKING_BATTLE_SIZE", 2);
+const battleSize = intEnv("MATCHMAKING_BATTLE_SIZE", 20);
 const battleStartSize = intEnv("MATCHMAKING_BATTLE_START_SIZE", 2);
 
 if (battleStartSize < 2 || battleSize < battleStartSize) {

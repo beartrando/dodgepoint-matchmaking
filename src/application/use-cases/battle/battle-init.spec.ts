@@ -38,6 +38,7 @@ describe("BattleInitUseCase: вход по battleId", () => {
             save: jest.fn(),
             findActiveByProfileId: jest.fn(),
             findIncompleteForProfile: jest.fn(),
+            createIfNoIncomplete: jest.fn(),
             join: jest.fn(),
             revertJoin: jest.fn(),
             removeActive: jest.fn(),
