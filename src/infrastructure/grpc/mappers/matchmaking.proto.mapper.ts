@@ -1,31 +1,29 @@
 import * as battleProto from "../../../contracts/proto/battle";
-import BattleEntity, {BattleEntityProps} from "../../../domain/battle/battle.entity";
-import BattleId from "../../../domain/battle/value-objects/battle-id.vo";
-import BattlePlayerIds from "../../../domain/battle/value-objects/battle-player-ids.vo";
+import * as matchmakingProto from "../../../contracts/proto/matchmaking";
+import BattleEntity from "../../../domain/battle/battle.entity";
 import ProfileId from "../../../domain/profile/value-objects/profile-id.vo";
 import BattleStatusProtoMapper from "./battle/battle-status.proto.mapper";
 
 export class MatchmakingProtoMapper {
-    static toProto(battle: BattleEntity): battleProto.BattleObject {
-
-        return battleProto.BattleObject.create({
+    /**
+     * Свойства битвы в том виде, в каком их знает matchmaking. Карта и боты
+     * здесь не заполняются: карту задаёт engine, ботов — DODGEPOINT-10.
+     */
+    static toProperties(battle: BattleEntity): battleProto.BattleProperties {
+        return battleProto.BattleProperties.create({
             id: battle.id.value,
-            playerIds: battle.playerIds.value.map(id => id.value),
             status: BattleStatusProtoMapper.toProto(battle.status),
+            playerIds: battle.playerIds.value.map(id => id.value),
             createdAt: battle.createdAt,
-            updatedAt: battle.updatedAt,
         });
     }
 
-    static toDomain(battle: battleProto.BattleObject): BattleEntity {
-        const battleEntityProps: BattleEntityProps = {
-            id: new BattleId(battle.id),
-            playerIds: new BattlePlayerIds(battle.playerIds.map((id: string) => new ProfileId(id))),
-            status: BattleStatusProtoMapper.toDomain(battle.status),
-            createdAt: battle.createdAt,
-            updatedAt: battle.updatedAt,
-        };
-        return BattleEntity.create(battleEntityProps);
+    /** Сообщение matchmaking.matched: свойства битвы и кого engine должен принять. */
+    static toMatched(battle: BattleEntity, joined: ProfileId[]): matchmakingProto.BattleMatched {
+        return matchmakingProto.BattleMatched.create({
+            battle: MatchmakingProtoMapper.toProperties(battle),
+            joinedPlayerIds: joined.map(id => id.value),
+        });
     }
 }
 

@@ -8,8 +8,8 @@ const intEnv = (name: string, fallback: number): number => {
     return value;
 };
 
-const queueTtl = intEnv("MATCHMAKING_QUEUE_TTL", 90);
-const queueSweepInterval = intEnv("MATCHMAKING_QUEUE_SWEEP_INTERVAL", 15);
+const queueTtl = intEnv("MATCHMAKING_QUEUE_TTL", 10);
+const queueSweepInterval = intEnv("MATCHMAKING_QUEUE_SWEEP_INTERVAL", 5);
 
 if (queueTtl <= 0 || queueSweepInterval <= 0) {
     throw new Error("MATCHMAKING_QUEUE_TTL and MATCHMAKING_QUEUE_SWEEP_INTERVAL must be positive");
@@ -29,14 +29,15 @@ export const domainBattleConfig = {
     /**
      * Размер комнаты: сколько участников одновременно в битве. Пока активных
      * участников меньше, битва неполная, и в неё добираются игроки — в том числе
-     * в уже идущую (через orchestration → engine.Join).
+     * в уже идущую (Kafka matchmaking.matched).
      */
     battleSize,
     /** Сколько участников нужно для старта: при наборе битва уходит в engine (MATCHED). */
     battleStartSize,
     /**
      * Срок жизни набирающейся битвы (CREATED) без heartbeat от ожидающего игрока, с.
-     * streaming шлёт heartbeat (Touch) за всех игроков на связи; брошенная битва истекает (TIMEOUT).
+     * Heartbeat — повторный initBattle (клиент опрашивает его раз в секунду);
+     * брошенная битва истекает (TIMEOUT).
      */
     queueTtl,
     /** Как часто, с, проверять очередь на брошенные битвы. */

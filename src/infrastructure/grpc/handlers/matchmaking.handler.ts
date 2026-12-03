@@ -9,14 +9,12 @@ import BattleId from "../../../domain/battle/value-objects/battle-id.vo";
 import ProfileId from "../../../domain/profile/value-objects/profile-id.vo";
 import * as emptyProto from "../../../contracts/proto/common/empty";
 import BattleLeaveQueueUseCase from "../../../application/use-cases/battle/battle-leave-queue";
-import BattleTouchQueueUseCase from "../../../application/use-cases/battle/battle-touch-queue";
 
 
 export class MatchmakingHandler {
     constructor(
         private readonly initUseCase: BattleInitUseCase,
         private readonly leaveQueueUseCase: BattleLeaveQueueUseCase,
-        private readonly touchQueueUseCase: BattleTouchQueueUseCase,
     ) {
     }
 
@@ -38,27 +36,9 @@ export class MatchmakingHandler {
         }
     }
 
-    async touch(
-        call: grpc.ServerUnaryCall<matchmakingProto.BattleTouchRequest, emptyProto.Empty>,
-        callback: grpc.sendUnaryData<emptyProto.Empty>
-    ) {
-        try {
-            await this.touchQueueUseCase.execute(
-                call.request.presences
-                    .filter(p => p.battleId && p.profileId)
-                    .map(p => ({battleId: new BattleId(p.battleId), profileId: new ProfileId(p.profileId)})),
-            );
-
-            callback(null, emptyProto.Empty.create());
-        } catch (err: any) {
-            logger.error("Matchmaking touch failed", err);
-            callbackError(callback, err);
-        }
-    }
-
     async init(
-        call: grpc.ServerUnaryCall<matchmakingProto.BattleInitRequest, battleProto.BattleResponse>,
-        callback: grpc.sendUnaryData<battleProto.BattleResponse>
+        call: grpc.ServerUnaryCall<matchmakingProto.BattleInitRequest, battleProto.BattlePropertiesResponse>,
+        callback: grpc.sendUnaryData<battleProto.BattlePropertiesResponse>
     ) {
 
         try {
@@ -66,8 +46,8 @@ export class MatchmakingHandler {
 
             const battle = await this.initUseCase.execute(new ProfileId(profileId), battleId ? new BattleId(battleId) : null);
 
-            const result = battleProto.BattleResponse.create({
-                battle: MatchmakingProtoMapper.toProto(battle),
+            const result = battleProto.BattlePropertiesResponse.create({
+                properties: MatchmakingProtoMapper.toProperties(battle),
             });
 
             callback(null, result);

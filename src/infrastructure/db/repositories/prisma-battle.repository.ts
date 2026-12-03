@@ -105,7 +105,7 @@ export class PrismaBattleRepository implements BattleRepository {
      * (player_ids) повторно не пишется. Набравшая battleStartSize битва CREATED переходит в MATCHED.
      */
     async join(profileId: ProfileId, battleId: BattleId): Promise<BattleJoinResult | null> {
-        const rows = await this.prisma.$queryRaw<Array<{ previous_status: BattleStatus; rejoined: boolean }>>`
+        const rows = await this.prisma.$queryRaw<Array<{ previous_status: BattleStatus }>>`
             WITH previous AS (
                 SELECT "id", "status", ${profileId.value} = ANY("player_ids") AS "rejoined"
                 FROM "battles"
@@ -130,7 +130,7 @@ export class PrismaBattleRepository implements BattleRepository {
               AND b."status" IN (${BattleStatus.Created}::"BattleStatus", ${BattleStatus.Matched}::"BattleStatus")
               AND cardinality(b."active_player_ids") < ${this.battleSize}
               AND NOT (${profileId.value} = ANY(b."active_player_ids"))
-            RETURNING previous."status" AS previous_status, previous."rejoined" AS rejoined
+            RETURNING previous."status" AS previous_status
         `;
 
         if (!rows.length) {
@@ -146,21 +146,7 @@ export class PrismaBattleRepository implements BattleRepository {
         return {
             battle,
             previousStatus: BattleStatusMapper.toDomain(rows[0].previous_status).value,
-            rejoined: rows[0].rejoined,
         };
-    }
-
-    async revertJoin(profileId: ProfileId, battleId: BattleId, rejoined: boolean): Promise<void> {
-        await this.prisma.$executeRaw`
-            UPDATE "battles"
-            SET "player_ids" = CASE
-                    WHEN ${rejoined} THEN "player_ids"
-                    ELSE array_remove("player_ids", ${profileId.value})
-                END,
-                "active_player_ids" = array_remove("active_player_ids", ${profileId.value}),
-                "updated_at" = now()
-            WHERE "id" = ${battleId.value}
-        `;
     }
 
     async removeActive(battleId: BattleId, profileIds: ProfileId[]): Promise<void> {

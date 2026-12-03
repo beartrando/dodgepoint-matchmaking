@@ -7,7 +7,6 @@ import BattleId from "../../../domain/battle/value-objects/battle-id.vo";
 import ProfileId from "../../../domain/profile/value-objects/profile-id.vo";
 import BattleRepository from "../../../domain/battle/battle.repository";
 import JobService from "../../../infrastructure/job/service";
-import OrchestrationClient from "../../../infrastructure/grpc/clients/orchestration.client";
 import {NotFoundError} from "@shared/errors";
 
 jest.mock("@shared/logger", () => ({
@@ -29,7 +28,6 @@ const battle = (players: ProfileId[], active: ProfileId[], status = BattleStatus
 
 describe("BattleInitUseCase: вход по battleId", () => {
     let repository: jest.Mocked<BattleRepository>;
-    let orchestration: jest.Mocked<OrchestrationClient>;
     let useCase: BattleInitUseCase;
 
     beforeEach(() => {
@@ -40,15 +38,15 @@ describe("BattleInitUseCase: вход по battleId", () => {
             findIncompleteForProfile: jest.fn(),
             createIfNoIncomplete: jest.fn(),
             join: jest.fn(),
-            revertJoin: jest.fn(),
             removeActive: jest.fn(),
             close: jest.fn(),
+            leaveQueue: jest.fn(),
+            touchQueue: jest.fn(),
+            expireQueue: jest.fn(),
         };
-        orchestration = {joinBattle: jest.fn()} as unknown as jest.Mocked<OrchestrationClient>;
         useCase = new BattleInitUseCase(
             repository,
             {enqueue: jest.fn()} as unknown as JobService,
-            orchestration,
             "matchmaking.matched",
         );
     });
@@ -59,30 +57,6 @@ describe("BattleInitUseCase: вход по battleId", () => {
 
         await expect(useCase.execute(BOT, BATTLE_ID)).resolves.toBe(current);
         expect(repository.join).not.toHaveBeenCalled();
-    });
-
-    it("выбывший возвращается в идущую битву через engine.Join", async () => {
-        const before = battle([PLAYER, BOT], [PLAYER]);
-        const after = battle([PLAYER, BOT], [PLAYER, BOT]);
-        repository.findById.mockResolvedValue(before);
-        repository.join.mockResolvedValue({battle: after, previousStatus: BattleStatusEnum.Matched, rejoined: true});
-        orchestration.joinBattle.mockResolvedValue({battle: {id: BATTLE_ID.value}} as never);
-
-        await expect(useCase.execute(BOT, BATTLE_ID)).resolves.toBe(after);
-        expect(orchestration.joinBattle).toHaveBeenCalledWith(
-            expect.objectContaining({battleId: BATTLE_ID.value, profileId: BOT.value}),
-        );
-        expect(repository.revertJoin).not.toHaveBeenCalled();
-    });
-
-    it("если engine не принял возврат — откат сохраняет игрока в истории битвы", async () => {
-        const after = battle([PLAYER, BOT], [PLAYER, BOT]);
-        repository.findById.mockResolvedValue(battle([PLAYER, BOT], [PLAYER]));
-        repository.join.mockResolvedValue({battle: after, previousStatus: BattleStatusEnum.Matched, rejoined: true});
-        orchestration.joinBattle.mockResolvedValue(null);
-
-        await expect(useCase.execute(BOT, BATTLE_ID)).rejects.toBeInstanceOf(NotFoundError);
-        expect(repository.revertJoin).toHaveBeenCalledWith(BOT, after.id, true);
     });
 
     it("если битва недоступна (заполнена или закончилась) — NotFoundError", async () => {

@@ -34,13 +34,13 @@ describe('MatchmakingHandler', () => {
             .then(() => callback.mock.calls[0]);
     }
 
-    it('возвращает баттл без track_id', async () => {
+    it("возвращает свойства битвы", async () => {
         useCase.execute.mockResolvedValue(makeBattle('battle-1'));
 
         const [err, result] = await runInit({profileId: 'profile-1', battleId: 'battle-1'});
 
         expect(err).toBeNull();
-        expect(result.battle.id).toBe('battle-1');
+        expect(result.properties.id).toBe('battle-1');
         expect(useCase.execute).toHaveBeenCalledWith(
             expect.anything(),
             expect.anything(),

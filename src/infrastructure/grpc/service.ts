@@ -65,7 +65,6 @@ export class GrpcService {
         this.server.addService(matchmakingProto.MatchmakingService, {
             init: this.matchmakingHandler.init.bind(this.matchmakingHandler),
             leave: this.matchmakingHandler.leave.bind(this.matchmakingHandler),
-            touch: this.matchmakingHandler.touch.bind(this.matchmakingHandler),
         });
     }
 }

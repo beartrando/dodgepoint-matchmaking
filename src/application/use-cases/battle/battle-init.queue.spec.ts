@@ -8,7 +8,6 @@ import BattlePlayerIds from "../../../domain/battle/value-objects/battle-player-
 import BattleId from "../../../domain/battle/value-objects/battle-id.vo";
 import ProfileId from "../../../domain/profile/value-objects/profile-id.vo";
 import JobService from "../../../infrastructure/job/service";
-import OrchestrationClient from "../../../infrastructure/grpc/clients/orchestration.client";
 
 jest.mock("@shared/logger", () => ({
     __esModule: true,
@@ -104,16 +103,7 @@ class InMemoryBattleRepository implements BattleRepository {
             row.status = BattleStatusEnum.Matched;
         }
 
-        return {battle: this.toEntity(row), previousStatus, rejoined};
-    }
-
-    async revertJoin(profileId: ProfileId, battleId: BattleId, rejoined: boolean): Promise<void> {
-        const row = this.rows.get(battleId.value)!;
-
-        row.active = row.active.filter(id => id !== profileId.value);
-        if (!rejoined) {
-            row.players = row.players.filter(id => id !== profileId.value);
-        }
+        return {battle: this.toEntity(row), previousStatus};
     }
 
     async removeActive(battleId: BattleId, profileIds: ProfileId[]): Promise<void> {
@@ -134,7 +124,10 @@ class InMemoryBattleRepository implements BattleRepository {
         return false;
     }
 
-    async touchQueue(): Promise<void> {
+    readonly touched: string[] = [];
+
+    async touchQueue(presences: Array<{ battleId: BattleId; profileId: ProfileId }>): Promise<void> {
+        this.touched.push(...presences.map(p => `${p.profileId.value}@${p.battleId.value}`));
     }
 
     async expireQueue(): Promise<BattleId[]> {
@@ -181,17 +174,17 @@ const players = (count: number, from = 1) => Array.from({length: count}, (_, i) 
 describe("BattleInitUseCase: добор в битву размером 20", () => {
     let repository: InMemoryBattleRepository;
     let enqueue: jest.Mock;
-    let joinBattle: jest.Mock;
     let useCase: BattleInitUseCase;
+
+    /** Кого engine должен принять, по сообщениям matchmaking.matched. */
+    const joinedPerMessage = (): string[][] => enqueue.mock.calls.map(([, message]) => message.joinedPlayerIds);
 
     beforeEach(() => {
         repository = new InMemoryBattleRepository(BATTLE_SIZE, START_SIZE);
         enqueue = jest.fn();
-        joinBattle = jest.fn(async ({battleId}: { battleId: string }) => ({battle: {id: battleId}}));
         useCase = new BattleInitUseCase(
             repository,
             {enqueue} as unknown as JobService,
-            {joinBattle} as unknown as OrchestrationClient,
             "matchmaking.matched",
         );
     });
@@ -212,9 +205,13 @@ describe("BattleInitUseCase: добор в битву размером 20", () =
 
         expect(battle.active).toHaveLength(20);
         expect(battle.status).toBe(BattleStatusEnum.Matched);
-        // Старт — один раз, при втором участнике; третий…двадцатый добираются в идущую битву через engine.
-        expect(enqueue).toHaveBeenCalledTimes(1);
-        expect(joinBattle).toHaveBeenCalledTimes(18);
+        // Старт — при втором участнике (оба в сообщении); третий…двадцатый — каждый своим сообщением.
+        expect(joinedPerMessage()).toEqual([
+            [player(1).value, player(2).value],
+            ...players(18, 3).map(profileId => [profileId.value]),
+        ]);
+        expect(enqueue.mock.calls.every(([topic, message]) => topic === "matchmaking.matched" && message.battle.id === first))
+            .toBe(true);
         expect(repository.rows.get(battleIds[20])!.status).toBe(BattleStatusEnum.Created);
     });
 
@@ -234,16 +231,41 @@ describe("BattleInitUseCase: добор в битву размером 20", () =
         expect(sizes).toEqual([20, 20, 10]);
     });
 
-    it("в идущую битву игрок входит через engine.Join; если engine отказал — вход откатывается", async () => {
+    it("повторный Init ждущего игрока возвращает его битву и продлевает её в очереди", async () => {
+        const first = await useCase.execute(player(1));
+        const again = await useCase.execute(player(1));
+
+        expect(again.id.value).toBe(first.id.value);
+        expect(repository.battles()).toHaveLength(1);
+        expect(repository.touched).toEqual([`${player(1).value}@${first.id.value}`]);
+        expect(enqueue).not.toHaveBeenCalled();
+    });
+
+    it("повторный Init в идущей битве очередь не трогает и в engine не уходит", async () => {
+        await Promise.all([useCase.execute(player(1)), useCase.execute(player(2))]);
+        enqueue.mockClear();
+
+        await useCase.execute(player(1));
+
+        expect(repository.touched).toEqual([]);
+        expect(enqueue).not.toHaveBeenCalled();
+    });
+
+    it("выбывший возвращается в свою идущую битву по battleId — engine получает только его", async () => {
         const [a] = await Promise.all([useCase.execute(player(1)), useCase.execute(player(2))]);
 
-        joinBattle.mockResolvedValue(null);
+        await new BattleUpdatedUseCase(repository).execute({
+            battleId: a.id,
+            status: BattleStatusEnum.Started,
+            departedIds: [player(2)],
+        });
+        enqueue.mockClear();
 
-        const result = await useCase.execute(player(3));
+        const back = await useCase.execute(player(2), a.id);
 
-        expect(result.id.value).not.toBe(a.id.value);
-        expect(repository.rows.get(a.id.value)!.active).toEqual([player(1).value, player(2).value]);
-        expect(repository.rows.get(a.id.value)!.players).not.toContain(player(3).value);
+        expect(back.id.value).toBe(a.id.value);
+        expect(joinedPerMessage()).toEqual([[player(2).value]]);
+        expect(repository.rows.get(a.id.value)!.players).toEqual([player(1).value, player(2).value]);
     });
 
     it("вышедший освобождает место: в полную битву снова входит новый игрок", async () => {

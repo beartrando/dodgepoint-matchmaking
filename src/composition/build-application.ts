@@ -16,11 +16,9 @@ import PrismaBattleRepository from "../infrastructure/db/repositories/prisma-bat
 import domainBattleConfig from "../domain/battle/config/config";
 import BattleInitUseCase from "../application/use-cases/battle/battle-init";
 import BattleLeaveQueueUseCase from "../application/use-cases/battle/battle-leave-queue";
-import BattleTouchQueueUseCase from "../application/use-cases/battle/battle-touch-queue";
 import BattleExpireQueueUseCase from "../application/use-cases/battle/battle-expire-queue";
 import QueueSweeper from "../infrastructure/queue/queue-sweeper";
 import MatchmakingHandler from "../infrastructure/grpc/handlers/matchmaking.handler";
-import OrchestrationClient from "../infrastructure/grpc/clients/orchestration.client";
 import BattleUpdatedUseCase from "../application/use-cases/battle/battle-updated";
 import BattleUpdatedConsumer from "../infrastructure/message/consumers/battle-updated.consumer";
 import BattleTerminatedConsumer from "../infrastructure/message/consumers/battle-terminated.consumer";
@@ -38,12 +36,9 @@ function buildApplication() {
         domainBattleConfig.battleStartSize,
     );
 
-    const orchestrationClient = new OrchestrationClient(grpcConfig.serviceOrchestrationUrl);
-
     const battleInitUseCase = new BattleInitUseCase(
         battleRepository,
         jobService,
-        orchestrationClient,
         messageProducersConfig.matchmakingMatched,
     );
 
@@ -70,7 +65,6 @@ function buildApplication() {
     const matchmakingHandler = new MatchmakingHandler(
         battleInitUseCase,
         new BattleLeaveQueueUseCase(battleRepository),
-        new BattleTouchQueueUseCase(battleRepository),
     );
 
     const queueSweeper = new QueueSweeper(

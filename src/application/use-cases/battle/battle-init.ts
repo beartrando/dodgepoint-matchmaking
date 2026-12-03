@@ -1,16 +1,13 @@
-import * as engineProto from "../../../contracts/proto/engine";
 import BattleRepository from "../../../domain/battle/battle.repository";
 import BattleEntity from "../../../domain/battle/battle.entity";
 import JobService from "../../../infrastructure/job/service";
-import OrchestrationClient from "../../../infrastructure/grpc/clients/orchestration.client";
 import {NotFoundError} from "@shared/errors";
-import logger from "@shared/logger";
 import MatchmakingProtoMapper from "../../../infrastructure/grpc/mappers/matchmaking.proto.mapper";
 import BattleStatusEnum from "../../../domain/battle/enums/battle-status.enum";
 import ProfileId from "../../../domain/profile/value-objects/profile-id.vo";
 import BattleId from "../../../domain/battle/value-objects/battle-id.vo";
 
-/** Сколько неудачных входов (битву заняли, engine отказал) допускается до создания своей битвы. */
+/** Сколько неудачных входов (битву заняли) допускается до создания своей битвы. */
 const JOIN_ATTEMPTS = 3;
 /**
  * Предел раундов «найти неполную → войти или создать». Отказ в создании (битву создал
@@ -19,7 +16,7 @@ const JOIN_ATTEMPTS = 3;
 const MAX_ROUNDS = 10;
 
 /**
- * Подбор битвы для игрока. Matchmaking держит очередь неполных битв
+ * Вход в битву (initBattle). Matchmaking держит очередь неполных битв
  * (набирающихся CREATED и идущих MATCHED) и докидывает в них игроков по мере поступления.
  *
  *  1. Если указан battleId — вход именно в эту битву (если игрок уже активен в ней —
@@ -31,15 +28,19 @@ const MAX_ROUNDS = 10;
  *     Если войти так и не удалось (JOIN_ATTEMPTS неудачных входов или MAX_ROUNDS раундов),
  *     битва создаётся без проверки.
  *
- * При входе: битва CREATED, набравшая battleStartSize, уходит в engine
- * (matchmaking.matched) и стартует; в идущую битву игрок добавляется
- * через orchestration → engine.Join.
+ * Повторный Init игрока, ждущего в набирающейся битве, — heartbeat очереди
+ * (клиент опрашивает initBattle раз в секунду).
+ *
+ * О входе engine узнаёт из Kafka matchmaking.matched (BattleMatched): битва CREATED,
+ * набравшая battleStartSize, уходит в engine со всеми активными игроками; в идущую
+ * битву игрок добавляется тем же сообщением. На поле игрок появляется, когда
+ * подключится к streaming (BattleStart); не подключившегося engine выводит по таймауту,
+ * и место освобождается по engine.battle_updated.
  */
 export class BattleInitUseCase {
     constructor(
         private readonly battleRepository: BattleRepository,
         private readonly jobService: JobService,
-        private readonly orchestrationClient: OrchestrationClient,
         private readonly matchmakingMatchedTopic: string,
     ) {
     }
@@ -49,7 +50,7 @@ export class BattleInitUseCase {
             const existing = await this.battleRepository.findById(battleId);
 
             if (existing?.activePlayerIds.some(id => id.equals(profileId))) {
-                return existing;
+                return this.touched(existing, profileId);
             }
 
             const battle = await this.join(profileId, battleId);
@@ -64,7 +65,7 @@ export class BattleInitUseCase {
         const current = await this.battleRepository.findActiveByProfileId(profileId);
 
         if (current) {
-            return current;
+            return this.touched(current, profileId);
         }
 
         let failedJoins = 0;
@@ -93,6 +94,15 @@ export class BattleInitUseCase {
         return this.battleRepository.save(BattleEntity.createNew(profileId));
     }
 
+    /** Игрок ждёт в набирающейся битве: heartbeat продлевает её жизнь в очереди. */
+    private async touched(battle: BattleEntity, profileId: ProfileId): Promise<BattleEntity> {
+        if (battle.status.value === BattleStatusEnum.Created) {
+            await this.battleRepository.touchQueue([{battleId: battle.id, profileId}]);
+        }
+
+        return battle;
+    }
+
     private async join(profileId: ProfileId, battleId: BattleId): Promise<BattleEntity | null> {
         const result = await this.battleRepository.join(profileId, battleId);
 
@@ -100,42 +110,24 @@ export class BattleInitUseCase {
             return null;
         }
 
-        const {battle, previousStatus, rejoined} = result;
+        const {battle, previousStatus} = result;
 
         if (previousStatus === BattleStatusEnum.Matched) {
-            return this.joinRunning(profileId, battle, rejoined);
-        }
-
-        if (battle.status.value === BattleStatusEnum.Matched) {
-            await this.jobService.enqueue(
-                this.matchmakingMatchedTopic,
-                MatchmakingProtoMapper.toProto(battle),
-            );
+            // Добор в идущую битву.
+            await this.matched(battle, [profileId]);
+        } else if (battle.status.value === BattleStatusEnum.Matched) {
+            // Битва набрала battleStartSize — старт со всеми, кто сейчас в ней.
+            await this.matched(battle, battle.activePlayerIds);
         }
 
         return battle;
     }
 
-    /** Добор в идущую битву: если engine не принял игрока, вход откатывается. */
-    private async joinRunning(profileId: ProfileId, battle: BattleEntity, rejoined: boolean): Promise<BattleEntity | null> {
-        try {
-            const response = await this.orchestrationClient.joinBattle(engineProto.BattleJoinRequest.create({
-                battleId: battle.id.value,
-                profileId: profileId.value,
-            }));
-
-            if (response?.battle) {
-                return battle;
-            }
-
-            logger.warn(`engine rejected join to battle ${battle.id.value}`, response?.error);
-        } catch (err) {
-            logger.error({err}, `join to running battle ${battle.id.value} failed`);
-        }
-
-        await this.battleRepository.revertJoin(profileId, battle.id, rejoined);
-
-        return null;
+    private async matched(battle: BattleEntity, joined: ProfileId[]): Promise<void> {
+        await this.jobService.enqueue(
+            this.matchmakingMatchedTopic,
+            MatchmakingProtoMapper.toMatched(battle, joined),
+        );
     }
 }
 
