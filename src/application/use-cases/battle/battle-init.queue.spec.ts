@@ -8,6 +8,7 @@ import BattlePlayerIds from "../../../domain/battle/value-objects/battle-player-
 import BattleId from "../../../domain/battle/value-objects/battle-id.vo";
 import ProfileId from "../../../domain/profile/value-objects/profile-id.vo";
 import JobService from "../../../infrastructure/job/service";
+import ParticipantTypeEnum from "../../../domain/battle/enums/participant-type.enum";
 
 jest.mock("@shared/logger", () => ({
     __esModule: true,
@@ -21,6 +22,7 @@ type Row = {
     id: string;
     players: string[];
     active: string[];
+    bots: string[];
     status: BattleStatusEnum;
     seq: number;
 };
@@ -83,7 +85,7 @@ class InMemoryBattleRepository implements BattleRepository {
         return run;
     }
 
-    async join(profileId: ProfileId, battleId: BattleId): Promise<BattleJoinResult | null> {
+    async join(profileId: ProfileId, battleId: BattleId, type: ParticipantTypeEnum | null): Promise<BattleJoinResult | null> {
         await yieldTurn();
         const row = this.rows.get(battleId.value);
 
@@ -98,6 +100,10 @@ class InMemoryBattleRepository implements BattleRepository {
             row.players.push(profileId.value);
         }
         row.active.push(profileId.value);
+
+        if (type === ParticipantTypeEnum.Bot && !row.bots.includes(profileId.value)) {
+            row.bots.push(profileId.value);
+        }
 
         if (row.status === BattleStatusEnum.Created && row.active.length >= this.startSize) {
             row.status = BattleStatusEnum.Matched;
@@ -149,6 +155,7 @@ class InMemoryBattleRepository implements BattleRepository {
             id: battle.id.value,
             players: battle.playerIds.value.map(id => id.value),
             active: battle.activePlayerIds.map(id => id.value),
+            bots: battle.botIds.map(id => id.value),
             status: battle.status.value,
             seq: this.seq++,
         };
@@ -163,6 +170,7 @@ class InMemoryBattleRepository implements BattleRepository {
             id: new BattleId(row.id),
             playerIds: new BattlePlayerIds(row.players.map(id => new ProfileId(id))),
             activePlayerIds: row.active.map(id => new ProfileId(id)),
+            botIds: row.bots.map(id => new ProfileId(id)),
             status: new BattleStatus(row.status),
         });
     }
@@ -306,5 +314,57 @@ describe("BattleInitUseCase: добор в битву размером 20", () =
         const again = await useCase.execute(player(2));
 
         expect(again.id.value).not.toBe(battle.id);
+    });
+
+    describe("боты (type = Bot)", () => {
+        const BOT = new ProfileId("bot-1");
+        const messages = (): any[] => enqueue.mock.calls.map(([, message]) => message);
+
+        it("бот, создавший битву, попадает в bot_ids; при старте в engine уходят bot_ids и active_player_ids", async () => {
+            const created = await useCase.execute(BOT, null, ParticipantTypeEnum.Bot);
+
+            expect(created.botIds.map(id => id.value)).toEqual([BOT.value]);
+
+            await useCase.execute(player(1));
+
+            expect(messages()).toHaveLength(1);
+            expect(messages()[0].battle.botIds).toEqual([BOT.value]);
+            expect(messages()[0].battle.activePlayerIds).toEqual([BOT.value, player(1).value]);
+            expect(messages()[0].joinedPlayerIds).toEqual([BOT.value, player(1).value]);
+        });
+
+        it("бот, добранный в идущую битву, дописывается в bot_ids; люди туда не попадают", async () => {
+            await Promise.all([useCase.execute(player(1)), useCase.execute(player(2))]);
+            enqueue.mockClear();
+
+            const battle = await useCase.execute(BOT, null, ParticipantTypeEnum.Bot);
+
+            expect(battle.botIds.map(id => id.value)).toEqual([BOT.value]);
+            expect(messages()[0].battle.botIds).toEqual([BOT.value]);
+            expect(messages()[0].battle.activePlayerIds).toEqual([player(1).value, player(2).value, BOT.value]);
+            expect(messages()[0].joinedPlayerIds).toEqual([BOT.value]);
+        });
+
+        it("бот, вернувшийся по battleId после выбывания, в bot_ids не дублируется", async () => {
+            await useCase.execute(player(1));
+            const battle = await useCase.execute(BOT, null, ParticipantTypeEnum.Bot);
+
+            await new BattleUpdatedUseCase(repository).execute({
+                battleId: battle.id,
+                status: BattleStatusEnum.Started,
+                departedIds: [BOT],
+            });
+
+            const back = await useCase.execute(BOT, battle.id, ParticipantTypeEnum.Bot);
+
+            expect(back.botIds.map(id => id.value)).toEqual([BOT.value]);
+            expect(back.activePlayerIds.map(id => id.value)).toEqual([player(1).value, BOT.value]);
+        });
+
+        it("человек без типа в bot_ids не попадает", async () => {
+            const battle = await useCase.execute(player(1));
+
+            expect(battle.botIds).toEqual([]);
+        });
     });
 });

@@ -8,6 +8,7 @@ import BattleId from "../../../domain/battle/value-objects/battle-id.vo";
 import ProfileId from "../../../domain/profile/value-objects/profile-id.vo";
 import BattleStatusEnum from "../../../domain/battle/enums/battle-status.enum";
 import BattleStatusVo from "../../../domain/battle/value-objects/battle-status.vo";
+import ParticipantTypeEnum from "../../../domain/battle/enums/participant-type.enum";
 
 /** Статусы битв в очереди: набирается (CREATED) или идёт (MATCHED). */
 const OPEN_STATUSES = [BattleStatus.Created, BattleStatus.Matched];
@@ -102,9 +103,11 @@ export class PrismaBattleRepository implements BattleRepository {
     /**
      * Атомарный вход: игрок добавляется, только если битва в очереди, не заполнена
      * и он в ней сейчас не активен. Выбывший или ушедший возвращается: в историю
-     * (player_ids) повторно не пишется. Набравшая battleStartSize битва CREATED переходит в MATCHED.
+     * (player_ids) повторно не пишется; бот дописывается в bot_ids. Набравшая battleStartSize битва CREATED переходит в MATCHED.
      */
-    async join(profileId: ProfileId, battleId: BattleId): Promise<BattleJoinResult | null> {
+    async join(profileId: ProfileId, battleId: BattleId, type: ParticipantTypeEnum | null): Promise<BattleJoinResult | null> {
+        const bot = type === ParticipantTypeEnum.Bot;
+
         const rows = await this.prisma.$queryRaw<Array<{ previous_status: BattleStatus }>>`
             WITH previous AS (
                 SELECT "id", "status", ${profileId.value} = ANY("player_ids") AS "rejoined"
@@ -118,6 +121,11 @@ export class PrismaBattleRepository implements BattleRepository {
                     ELSE array_append(b."player_ids", ${profileId.value})
                 END,
                 "active_player_ids" = array_append(b."active_player_ids", ${profileId.value}),
+                "bot_ids" = CASE
+                    WHEN ${bot}::boolean AND NOT (${profileId.value} = ANY(b."bot_ids"))
+                        THEN array_append(b."bot_ids", ${profileId.value})
+                    ELSE b."bot_ids"
+                END,
                 "status" = CASE
                     WHEN b."status" = ${BattleStatus.Created}::"BattleStatus"
                          AND cardinality(b."active_player_ids") + 1 >= ${this.battleStartSize}

@@ -5,15 +5,14 @@ import ProfileId from "../../../domain/profile/value-objects/profile-id.vo";
 import BattleStatusProtoMapper from "./battle/battle-status.proto.mapper";
 
 export class MatchmakingProtoMapper {
-    /**
-     * Свойства битвы в том виде, в каком их знает matchmaking. Карта и боты
-     * здесь не заполняются: карту задаёт engine, ботов — DODGEPOINT-10.
-     */
+    /** Свойства битвы в том виде, в каком их знает matchmaking. Карту задаёт engine. */
     static toProperties(battle: BattleEntity): battleProto.BattleProperties {
         return battleProto.BattleProperties.create({
             id: battle.id.value,
             status: BattleStatusProtoMapper.toProto(battle.status),
             playerIds: battle.playerIds.value.map(id => id.value),
+            botIds: battle.botIds.map(id => id.value),
+            activePlayerIds: battle.activePlayerIds.map(id => id.value),
             createdAt: battle.createdAt,
         });
     }

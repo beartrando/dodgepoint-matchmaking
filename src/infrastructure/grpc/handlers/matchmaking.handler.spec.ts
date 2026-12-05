@@ -6,6 +6,8 @@ import BattlePlayerIds from "../../../domain/battle/value-objects/battle-player-
 import ProfileId from "../../../domain/profile/value-objects/profile-id.vo";
 import BattleStatus from "../../../domain/battle/value-objects/battle-status.vo";
 import BattleStatusEnum from "../../../domain/battle/enums/battle-status.enum";
+import ParticipantTypeEnum from "../../../domain/battle/enums/participant-type.enum";
+import {ParticipantType} from "../../../contracts/proto/battle";
 
 function makeBattle(id: string): BattleEntity {
     return BattleEntity.create({
@@ -24,7 +26,7 @@ describe('MatchmakingHandler', () => {
             execute: jest.fn(),
         } as unknown as jest.Mocked<BattleInitUseCase>;
 
-        handler = new MatchmakingHandler(useCase);
+        handler = new MatchmakingHandler(useCase, {} as any);
     });
 
     function runInit(request: any) {
@@ -44,6 +46,24 @@ describe('MatchmakingHandler', () => {
         expect(useCase.execute).toHaveBeenCalledWith(
             expect.anything(),
             expect.anything(),
+            null,
         );
+    });
+
+    it("type = BOT передаётся в вход как Bot; в ответе bot_ids и active_player_ids", async () => {
+        useCase.execute.mockResolvedValue(BattleEntity.create({
+            id: new BattleId('battle-1'),
+            playerIds: new BattlePlayerIds([new ProfileId('profile-1'), new ProfileId('bot-1')]),
+            activePlayerIds: [new ProfileId('bot-1')],
+            botIds: [new ProfileId('bot-1')],
+            status: new BattleStatus(BattleStatusEnum.Matched),
+        }));
+
+        const [err, result] = await runInit({profileId: 'bot-1', battleId: '', type: ParticipantType.PARTICIPANT_TYPE_BOT});
+
+        expect(err).toBeNull();
+        expect(useCase.execute).toHaveBeenCalledWith(expect.anything(), null, ParticipantTypeEnum.Bot);
+        expect(result.properties.botIds).toEqual(['bot-1']);
+        expect(result.properties.activePlayerIds).toEqual(['bot-1']);
     });
 });

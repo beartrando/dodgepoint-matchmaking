@@ -9,6 +9,7 @@ import BattleId from "../../../domain/battle/value-objects/battle-id.vo";
 import ProfileId from "../../../domain/profile/value-objects/profile-id.vo";
 import * as emptyProto from "../../../contracts/proto/common/empty";
 import BattleLeaveQueueUseCase from "../../../application/use-cases/battle/battle-leave-queue";
+import ParticipantTypeProtoMapper from "../mappers/battle/participant-type.proto.mapper";
 
 
 export class MatchmakingHandler {
@@ -42,9 +43,13 @@ export class MatchmakingHandler {
     ) {
 
         try {
-            const {profileId, battleId} = call.request;
+            const {profileId, battleId, type} = call.request;
 
-            const battle = await this.initUseCase.execute(new ProfileId(profileId), battleId ? new BattleId(battleId) : null);
+            const battle = await this.initUseCase.execute(
+                new ProfileId(profileId),
+                battleId ? new BattleId(battleId) : null,
+                ParticipantTypeProtoMapper.toDomain(type),
+            );
 
             const result = battleProto.BattlePropertiesResponse.create({
                 properties: MatchmakingProtoMapper.toProperties(battle),

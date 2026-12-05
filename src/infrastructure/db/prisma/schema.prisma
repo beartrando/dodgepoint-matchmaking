@@ -27,6 +27,8 @@ model Battle {
   playerIds       String[]     @map("player_ids")
   // Игроки, которые сейчас в битве; ушедшие (выход, выбывание) удаляются.
   activePlayerIds String[]     @default([]) @map("active_player_ids")
+  // Боты, когда-либо входившие в битву (сами сообщают о себе при входе).
+  botIds          String[]     @default([]) @map("bot_ids")
   status          BattleStatus @map("status")
   createdAt       DateTime     @default(now()) @map("created_at")
   updatedAt       DateTime     @updatedAt @map("updated_at")

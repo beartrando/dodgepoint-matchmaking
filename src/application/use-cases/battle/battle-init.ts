@@ -6,6 +6,7 @@ import MatchmakingProtoMapper from "../../../infrastructure/grpc/mappers/matchma
 import BattleStatusEnum from "../../../domain/battle/enums/battle-status.enum";
 import ProfileId from "../../../domain/profile/value-objects/profile-id.vo";
 import BattleId from "../../../domain/battle/value-objects/battle-id.vo";
+import ParticipantTypeEnum from "../../../domain/battle/enums/participant-type.enum";
 
 /** Сколько неудачных входов (битву заняли) допускается до создания своей битвы. */
 const JOIN_ATTEMPTS = 3;
@@ -28,6 +29,9 @@ const MAX_ROUNDS = 10;
  *     Если войти так и не удалось (JOIN_ATTEMPTS неудачных входов или MAX_ROUNDS раундов),
  *     битва создаётся без проверки.
  *
+ * Бот сообщает о себе сам (type = Bot): при входе и создании битвы он попадает
+ * в bot_ids битвы. Признаку доверяем.
+ *
  * Повторный Init игрока, ждущего в набирающейся битве, — heartbeat очереди
  * (клиент опрашивает initBattle раз в секунду).
  *
@@ -45,7 +49,11 @@ export class BattleInitUseCase {
     ) {
     }
 
-    async execute(profileId: ProfileId, battleId?: BattleId | null): Promise<BattleEntity> {
+    async execute(
+        profileId: ProfileId,
+        battleId?: BattleId | null,
+        type: ParticipantTypeEnum | null = null,
+    ): Promise<BattleEntity> {
         if (battleId) {
             const existing = await this.battleRepository.findById(battleId);
 
@@ -53,7 +61,7 @@ export class BattleInitUseCase {
                 return this.touched(existing, profileId);
             }
 
-            const battle = await this.join(profileId, battleId);
+            const battle = await this.join(profileId, battleId, type);
 
             if (!battle) {
                 throw new NotFoundError('battle ' + battleId.value);
@@ -74,7 +82,7 @@ export class BattleInitUseCase {
             const candidate = await this.battleRepository.findIncompleteForProfile(profileId);
 
             if (candidate) {
-                const battle = await this.join(profileId, candidate.id);
+                const battle = await this.join(profileId, candidate.id, type);
 
                 if (battle) {
                     return battle;
@@ -84,14 +92,14 @@ export class BattleInitUseCase {
                 continue;
             }
 
-            const created = await this.battleRepository.createIfNoIncomplete(BattleEntity.createNew(profileId), profileId);
+            const created = await this.battleRepository.createIfNoIncomplete(BattleEntity.createNew(profileId, type), profileId);
 
             if (created) {
                 return created;
             }
         }
 
-        return this.battleRepository.save(BattleEntity.createNew(profileId));
+        return this.battleRepository.save(BattleEntity.createNew(profileId, type));
     }
 
     /** Игрок ждёт в набирающейся битве: heartbeat продлевает её жизнь в очереди. */
@@ -103,8 +111,12 @@ export class BattleInitUseCase {
         return battle;
     }
 
-    private async join(profileId: ProfileId, battleId: BattleId): Promise<BattleEntity | null> {
-        const result = await this.battleRepository.join(profileId, battleId);
+    private async join(
+        profileId: ProfileId,
+        battleId: BattleId,
+        type: ParticipantTypeEnum | null,
+    ): Promise<BattleEntity | null> {
+        const result = await this.battleRepository.join(profileId, battleId, type);
 
         if (!result) {
             return null;

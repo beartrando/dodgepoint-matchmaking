@@ -2,6 +2,7 @@ import BattleEntity from "./battle.entity";
 import BattleId from "./value-objects/battle-id.vo";
 import ProfileId from "../profile/value-objects/profile-id.vo";
 import BattleStatusEnum from "./enums/battle-status.enum";
+import ParticipantTypeEnum from "./enums/participant-type.enum";
 
 /** Результат присоединения: битва после входа и её статус до входа. */
 export type BattleJoinResult = {
@@ -31,8 +32,9 @@ export interface BattleRepository {
     /**
      * Атомарно посадить игрока в неполную битву; null — не получилось (заполнена,
      * закончилась, игрок в ней уже активен). Выбывший или ушедший может вернуться.
+     * Бот (type = Bot) дописывается в bot_ids.
      */
-    join(profileId: ProfileId, battleId: BattleId): Promise<BattleJoinResult | null>;
+    join(profileId: ProfileId, battleId: BattleId, type: ParticipantTypeEnum | null): Promise<BattleJoinResult | null>;
 
     /** Исключить ушедших игроков из активных: место освобождается для добора. */
     removeActive(battleId: BattleId, profileIds: ProfileId[]): Promise<void>;
