@@ -8,6 +8,9 @@ import ProfileId from "../../../domain/profile/value-objects/profile-id.vo";
 import BattleId from "../../../domain/battle/value-objects/battle-id.vo";
 import ParticipantTypeEnum from "../../../domain/battle/enums/participant-type.enum";
 
+/** Сообщение bot.connecting-request: посадить бота slot из пула бот-сервиса в битву. */
+export type BotConnectingRequest = { battleId: string; slot: number };
+
 /** Сколько неудачных входов (битву заняли) допускается до создания своей битвы. */
 const JOIN_ATTEMPTS = 3;
 /**
@@ -32,6 +35,10 @@ const MAX_ROUNDS = 10;
  * Бот сообщает о себе сам (type = Bot): при входе и создании битвы он попадает
  * в bot_ids битвы. Признаку доверяем.
  *
+ * Боты в битве (DODGEPOINT-14): когда битву создаёт человек, matchmaking шлёт
+ * battleBots запросов bot.connecting-request ({battleId, slot}); боты входят
+ * в неё по battleId, первый же бот добирает битву до старта.
+ *
  * Повторный Init игрока, ждущего в набирающейся битве, — heartbeat очереди
  * (клиент опрашивает initBattle раз в секунду).
  *
@@ -46,6 +53,9 @@ export class BattleInitUseCase {
         private readonly battleRepository: BattleRepository,
         private readonly jobService: JobService,
         private readonly matchmakingMatchedTopic: string,
+        private readonly botConnectingRequestTopic: string = "bot.connecting-request",
+        /** Сколько ботов звать в созданную битву. */
+        private readonly battleBots: number = 0,
     ) {
     }
 
@@ -95,11 +105,26 @@ export class BattleInitUseCase {
             const created = await this.battleRepository.createIfNoIncomplete(BattleEntity.createNew(profileId, type), profileId);
 
             if (created) {
-                return created;
+                return this.withBots(created, type);
             }
         }
 
-        return this.battleRepository.save(BattleEntity.createNew(profileId, type));
+        return this.withBots(await this.battleRepository.save(BattleEntity.createNew(profileId, type)), type);
+    }
+
+    /** Битву создал человек — позвать в неё ботов. */
+    private async withBots(battle: BattleEntity, type: ParticipantTypeEnum | null): Promise<BattleEntity> {
+        if (type === ParticipantTypeEnum.Bot) {
+            return battle;
+        }
+
+        for (let slot = 0; slot < this.battleBots; slot++) {
+            const request: BotConnectingRequest = {battleId: battle.id.value, slot};
+
+            await this.jobService.enqueue(this.botConnectingRequestTopic, request);
+        }
+
+        return battle;
     }
 
     /** Игрок ждёт в набирающейся битве: heartbeat продлевает её жизнь в очереди. */

@@ -19,6 +19,9 @@ export class BattleDbMapper {
             playerIds: battle.playerIds.value.map((id: ProfileId) => id.value),
             activePlayerIds: battle.activePlayerIds.map((id: ProfileId) => id.value),
             botIds: battle.botIds.map((id: ProfileId) => id.value),
+            humansSeen: battle.humansSeen,
+            humanlessSince: battle.humanlessSince,
+            botsLeaveRequestedAt: battle.botsLeaveRequestedAt,
             status: BattleStatusMapper.toPersistence(battle.status),
         };
     }
@@ -29,6 +32,9 @@ export class BattleDbMapper {
             playerIds: new BattlePlayerIds(battle.playerIds.map((id: string) => new ProfileId(id))),
             activePlayerIds: battle.activePlayerIds.map((id: string) => new ProfileId(id)),
             botIds: battle.botIds.map((id: string) => new ProfileId(id)),
+            humansSeen: battle.humansSeen,
+            humanlessSince: battle.humanlessSince,
+            botsLeaveRequestedAt: battle.botsLeaveRequestedAt,
             status: BattleStatusMapper.toDomain(battle.status),
             createdAt: battle.createdAt,
             updatedAt: battle.updatedAt,

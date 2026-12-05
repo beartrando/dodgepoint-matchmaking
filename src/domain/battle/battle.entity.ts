@@ -10,6 +10,9 @@ export type BattleEntityProps = {
     playerIds: BattlePlayerIds;
     activePlayerIds?: ProfileId[];
     botIds?: ProfileId[];
+    humansSeen?: boolean;
+    humanlessSince?: Date | null;
+    botsLeaveRequestedAt?: Date | null;
     status?: BattleStatus;
     createdAt?: Date;
     updatedAt?: Date;
@@ -23,6 +26,12 @@ export class BattleEntity {
         readonly activePlayerIds: ProfileId[],
         /** Боты, когда-либо входившие в битву. */
         readonly botIds: ProfileId[],
+        /** В битве уже были люди (кто-то не из botIds). */
+        readonly humansSeen: boolean,
+        /** С какого момента в битве только боты; null — люди есть или ещё не появлялись. */
+        readonly humanlessSince: Date | null,
+        /** Когда ботам отправлена команда выйти; null — не отправлялась. */
+        readonly botsLeaveRequestedAt: Date | null,
         public status: BattleStatus,
         readonly createdAt: Date,
         readonly updatedAt: Date,
@@ -37,6 +46,9 @@ export class BattleEntity {
             props.playerIds,
             props.activePlayerIds ?? [...props.playerIds.value],
             props.botIds ?? [],
+            props.humansSeen ?? false,
+            props.humanlessSince ?? null,
+            props.botsLeaveRequestedAt ?? null,
             props.status ?? new BattleStatus(BattleStatusEnum.Created),
             props.createdAt ?? now,
             props.updatedAt ?? now,
@@ -47,6 +59,7 @@ export class BattleEntity {
         return BattleEntity.create({
             playerIds: new BattlePlayerIds([profileId]),
             botIds: type === ParticipantTypeEnum.Bot ? [profileId] : [],
+            humansSeen: type !== ParticipantTypeEnum.Bot,
         });
     }
 

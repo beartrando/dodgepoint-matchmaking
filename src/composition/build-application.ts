@@ -17,6 +17,7 @@ import domainBattleConfig from "../domain/battle/config/config";
 import BattleInitUseCase from "../application/use-cases/battle/battle-init";
 import BattleLeaveQueueUseCase from "../application/use-cases/battle/battle-leave-queue";
 import BattleExpireQueueUseCase from "../application/use-cases/battle/battle-expire-queue";
+import BattleHumanlessLeaveUseCase from "../application/use-cases/battle/battle-humanless-leave";
 import QueueSweeper from "../infrastructure/queue/queue-sweeper";
 import MatchmakingHandler from "../infrastructure/grpc/handlers/matchmaking.handler";
 import BattleUpdatedUseCase from "../application/use-cases/battle/battle-updated";
@@ -40,6 +41,8 @@ function buildApplication() {
         battleRepository,
         jobService,
         messageProducersConfig.matchmakingMatched,
+        messageProducersConfig.botConnectingRequest,
+        domainBattleConfig.battleBots,
     );
 
     // События engine: освобождение мест и завершение битв
@@ -70,6 +73,12 @@ function buildApplication() {
     const queueSweeper = new QueueSweeper(
         new BattleExpireQueueUseCase(battleRepository, domainBattleConfig.queueTtl),
         domainBattleConfig.queueSweepInterval,
+        new BattleHumanlessLeaveUseCase(
+            battleRepository,
+            jobService,
+            messageProducersConfig.botLeaveRequest,
+            domainBattleConfig.humanlessLeaveDelay,
+        ),
     );
 
     const grpcService = new GrpcService(grpcConfig.port, healthHandler, matchmakingHandler);

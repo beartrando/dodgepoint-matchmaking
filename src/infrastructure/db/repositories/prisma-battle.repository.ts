@@ -126,6 +126,11 @@ export class PrismaBattleRepository implements BattleRepository {
                         THEN array_append(b."bot_ids", ${profileId.value})
                     ELSE b."bot_ids"
                 END,
+                "humans_seen" = b."humans_seen" OR NOT ${bot}::boolean,
+                "humanless_since" = CASE
+                    WHEN ${bot}::boolean THEN b."humanless_since"
+                    ELSE NULL
+                END,
                 "status" = CASE
                     WHEN b."status" = ${BattleStatus.Created}::"BattleStatus"
                          AND cardinality(b."active_player_ids") + 1 >= ${this.battleStartSize}
@@ -157,21 +162,36 @@ export class PrismaBattleRepository implements BattleRepository {
         };
     }
 
+    /** Отсчёт «только боты» — как trackHumanless, по составу после ухода. */
     async removeActive(battleId: BattleId, profileIds: ProfileId[]): Promise<void> {
         if (!profileIds.length) {
             return;
         }
 
+        const departed = profileIds.map(id => id.value);
+
         await this.prisma.$executeRaw`
-            UPDATE "battles"
-            SET "active_player_ids" = ARRAY(
+            WITH remaining AS (
+                SELECT "id", ARRAY(
                     SELECT unnest("active_player_ids")
                     EXCEPT
-                    SELECT unnest(${profileIds.map(id => id.value)}::text[])
-                ),
+                    SELECT unnest(${departed}::text[])
+                ) AS "active"
+                FROM "battles"
+                WHERE "id" = ${battleId.value}
+                FOR UPDATE
+            )
+            UPDATE "battles" b
+            SET "active_player_ids" = remaining."active",
+                "humanless_since" = CASE
+                    WHEN b."humans_seen" AND remaining."active" <@ b."bot_ids"
+                        THEN COALESCE(b."humanless_since", now())
+                    ELSE NULL
+                END,
                 "updated_at" = now()
-            WHERE "id" = ${battleId.value}
-              AND "active_player_ids" && ${profileIds.map(id => id.value)}::text[]
+            FROM remaining
+            WHERE b."id" = remaining."id"
+              AND b."active_player_ids" && ${departed}::text[]
         `;
     }
 
@@ -241,6 +261,26 @@ export class PrismaBattleRepository implements BattleRepository {
         `;
 
         return rows.map(row => new BattleId(row.id));
+    }
+
+    async claimHumanless(since: Date): Promise<BattleId[]> {
+        const rows = await this.prisma.$queryRaw<Array<{ id: string }>>`
+            UPDATE "battles"
+            SET "bots_leave_requested_at" = now()
+            WHERE "status" = ${BattleStatus.Matched}::"BattleStatus"
+              AND "humanless_since" <= ${since}
+              AND "bots_leave_requested_at" IS NULL
+            RETURNING "id"
+        `;
+
+        return rows.map(row => new BattleId(row.id));
+    }
+
+    async releaseHumanlessClaim(battleId: BattleId): Promise<void> {
+        await this.prisma.battle.updateMany({
+            where: {id: battleId.value},
+            data: {botsLeaveRequestedAt: null},
+        });
     }
 }
 

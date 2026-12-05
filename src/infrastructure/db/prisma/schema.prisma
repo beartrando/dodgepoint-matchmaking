@@ -29,6 +29,12 @@ model Battle {
   activePlayerIds String[]     @default([]) @map("active_player_ids")
   // Боты, когда-либо входившие в битву (сами сообщают о себе при входе).
   botIds          String[]     @default([]) @map("bot_ids")
+  // В битве уже были люди (кто-то не из bot_ids входил в неё).
+  humansSeen      Boolean      @default(false) @map("humans_seen")
+  // С какого момента в битве только боты (люди были и все ушли); null — люди есть.
+  humanlessSince  DateTime?    @map("humanless_since")
+  // Когда ботам отправлена команда выйти (bot.leave-request); отправляется один раз.
+  botsLeaveRequestedAt DateTime? @map("bots_leave_requested_at")
   status          BattleStatus @map("status")
   createdAt       DateTime     @default(now()) @map("created_at")
   updatedAt       DateTime     @updatedAt @map("updated_at")

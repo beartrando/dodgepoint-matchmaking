@@ -15,6 +15,12 @@ if (queueTtl <= 0 || queueSweepInterval <= 0) {
     throw new Error("MATCHMAKING_QUEUE_TTL and MATCHMAKING_QUEUE_SWEEP_INTERVAL must be positive");
 }
 
+const humanlessLeaveDelay = intEnv("MATCHMAKING_HUMANLESS_LEAVE_DELAY", 60);
+
+if (humanlessLeaveDelay <= 0) {
+    throw new Error("MATCHMAKING_HUMANLESS_LEAVE_DELAY must be positive");
+}
+
 const battleSize = intEnv("MATCHMAKING_BATTLE_SIZE", 20);
 const battleStartSize = intEnv("MATCHMAKING_BATTLE_START_SIZE", 2);
 
@@ -22,6 +28,12 @@ if (battleStartSize < 2 || battleSize < battleStartSize) {
     throw new Error(
         `Matchmaking config requires 2 ≤ MATCHMAKING_BATTLE_START_SIZE (${battleStartSize}) ≤ MATCHMAKING_BATTLE_SIZE (${battleSize})`,
     );
+}
+
+const battleBots = intEnv("MATCHMAKING_BATTLE_BOTS", 10);
+
+if (battleBots < 0 || battleBots >= battleSize) {
+    throw new Error(`Matchmaking config requires 0 ≤ MATCHMAKING_BATTLE_BOTS (${battleBots}) < MATCHMAKING_BATTLE_SIZE (${battleSize})`);
 }
 
 /** Конфигурация подбора битв. */
@@ -42,6 +54,18 @@ export const domainBattleConfig = {
     queueTtl,
     /** Как часто, с, проверять очередь на брошенные битвы. */
     queueSweepInterval,
+    /**
+     * Сколько секунд подряд в идущей битве должны быть только боты (люди в ней были),
+     * чтобы ботам ушла команда выйти (Kafka bot.leave-request). Проверяется с периодом
+     * queueSweepInterval. Боты уходят, участников 0 — engine завершает битву.
+     */
+    humanlessLeaveDelay,
+    /**
+     * Сколько ботов в каждой битве: при создании битвы человеком matchmaking шлёт
+     * столько запросов bot.connecting-request ({battleId, slot}), бот-сервис сажает
+     * в битву бота из своего пула по slot. 0 — ботов не звать.
+     */
+    battleBots,
 };
 
 export default domainBattleConfig;

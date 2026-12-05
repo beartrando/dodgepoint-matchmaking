@@ -32,11 +32,15 @@ export interface BattleRepository {
     /**
      * Атомарно посадить игрока в неполную битву; null — не получилось (заполнена,
      * закончилась, игрок в ней уже активен). Выбывший или ушедший может вернуться.
-     * Бот (type = Bot) дописывается в bot_ids.
+     * Бот (type = Bot) дописывается в bot_ids. Вошёл человек — люди в битве были,
+     * отсчёт «только боты» сброшен (trackHumanless).
      */
     join(profileId: ProfileId, battleId: BattleId, type: ParticipantTypeEnum | null): Promise<BattleJoinResult | null>;
 
-    /** Исключить ушедших игроков из активных: место освобождается для добора. */
+    /**
+     * Исключить ушедших игроков из активных: место освобождается для добора.
+     * Остались только боты, а люди были — начинается отсчёт «только боты» (trackHumanless).
+     */
     removeActive(battleId: BattleId, profileIds: ProfileId[]): Promise<void>;
 
     /**
@@ -57,6 +61,16 @@ export interface BattleRepository {
 
     /** Набирающиеся битвы без heartbeat с момента since переводятся в TIMEOUT; возвращаются их id. */
     expireQueue(since: Date): Promise<BattleId[]>;
+
+    /**
+     * Идущие (MATCHED) битвы, где только боты с момента since или раньше и команда
+     * ботам выйти ещё не отправлялась: отмечаются отправленными (атомарно, между
+     * экземплярами) и возвращаются.
+     */
+    claimHumanless(since: Date): Promise<BattleId[]>;
+
+    /** Команду отправить не удалось: снять отметку, следующая проверка повторит. */
+    releaseHumanlessClaim(battleId: BattleId): Promise<void>;
 }
 
 export default BattleRepository;
