@@ -18,7 +18,14 @@ export class BattleUpdatedConsumer implements UseCaseInterface<battleProto.Battl
     ) {
     }
 
-    async execute(topic: string, partition: number, message: battleProto.BattleObject): Promise<void> {
+    async execute(topic: string, partition: number, messages: battleProto.BattleObject[]): Promise<void> {
+        // по порядку: ошибка одного сообщения логируется и не мешает остальным
+        for (const message of messages) {
+            await this.handle(message);
+        }
+    }
+
+    private async handle(message: battleProto.BattleObject): Promise<void> {
         try {
             if (!message.id) {
                 return;
