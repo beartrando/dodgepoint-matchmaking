@@ -29,6 +29,7 @@
     "@grpc/grpc-js": "^1.14.3",
     "@bufbuild/protobuf": "^2.11.0",
     "@shared/grpc-client-manager": "workspace:*",
+    "@shared/grpc-server": "workspace:*",
     "@shared/kafka-manager": "workspace:*",
     "@shared/logger": "workspace:*",
     "@shared/pg-boss-manager": "workspace:*",
