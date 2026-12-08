@@ -43,6 +43,11 @@ function buildApplication() {
         messageProducersConfig.matchmakingMatched,
         messageProducersConfig.botConnectingRequest,
         domainBattleConfig.battleBots,
+        {
+            topic: messageProducersConfig.botLeaveRequest,
+            battleSize: domainBattleConfig.battleSize,
+            freeSlots: domainBattleConfig.botFreeSlots,
+        },
     );
 
     // События engine: освобождение мест и завершение битв

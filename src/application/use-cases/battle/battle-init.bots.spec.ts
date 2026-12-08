@@ -77,3 +77,77 @@ describe("BattleInitUseCase: 10 ботов в каждой битве", () => {
         expect(botRequests()).toEqual([]);
     });
 });
+
+describe("BattleInitUseCase: боты уступают места людям (DODGEPOINT-39)", () => {
+    const SIZE = 20;
+    let repository: InMemoryBattleRepository;
+    let enqueue: jest.Mock;
+    let useCase: BattleInitUseCase;
+
+    const yields = (): string[] => enqueue.mock.calls
+        .filter(([topic]) => topic === "bot.leave-request")
+        .map(([, message]) => message.profileId);
+
+    /** Битва человека с 10 ботами, затем ещё [humans] людей. */
+    const fill = async (humans: number) => {
+        const battle = await useCase.execute(HUMAN);
+        for (let i = 0; i < BOTS; i++) {
+            await useCase.execute(new ProfileId(`bot-${i}`), battle.id, ParticipantTypeEnum.Bot);
+        }
+        for (let i = 0; i < humans; i++) {
+            await useCase.execute(new ProfileId(`guest-${i}`), battle.id);
+        }
+        return battle;
+    };
+
+    beforeEach(() => {
+        repository = new InMemoryBattleRepository(SIZE, 2);
+        enqueue = jest.fn();
+        useCase = new BattleInitUseCase(
+            repository,
+            {enqueue} as unknown as JobService,
+            "matchmaking.matched",
+            "bot.connecting-request",
+            BOTS,
+            {topic: "bot.leave-request", battleSize: SIZE, freeSlots: 2},
+        );
+    });
+
+    it("пока свободно больше двух мест — боты сидят", async () => {
+        await fill(7); // 1 + 10 + 7 = 18: свободно ровно 2
+
+        expect(yields()).toEqual([]);
+    });
+
+    it("свободных меньше двух — выходит последний вошедший бот; ещё человек — следующий", async () => {
+        const battle = await fill(8); // 19
+
+        expect(yields()).toEqual(["bot-9"]);
+
+        // bot-9 ещё не вышел, вошёл ещё один: просим тех же — bot-9 повторно и bot-8
+        enqueue.mockClear();
+        await useCase.execute(new ProfileId("guest-x"), battle.id);
+        expect(yields()).toEqual(["bot-9", "bot-8"]);
+    });
+
+    it("бот вышел — место освободилось, новые люди вытесняют следующих по одному", async () => {
+        const battle = await fill(8);
+        await repository.removeActive(battle.id, [new ProfileId("bot-9")]);
+        enqueue.mockClear();
+
+        await useCase.execute(new ProfileId("guest-y"), battle.id); // снова 19
+
+        expect(yields()).toEqual(["bot-8"]);
+    });
+
+    it("ботов нет — команд нет", async () => {
+        repository = new InMemoryBattleRepository(4, 2);
+        useCase = new BattleInitUseCase(repository, {enqueue} as unknown as JobService, "matchmaking.matched",
+            "bot.connecting-request", 0, {topic: "bot.leave-request", battleSize: 4, freeSlots: 2});
+        const battle = await useCase.execute(HUMAN);
+        await useCase.execute(HUMAN_2, battle.id);
+        await useCase.execute(new ProfileId("h3"), battle.id);
+
+        expect(yields()).toEqual([]);
+    });
+});

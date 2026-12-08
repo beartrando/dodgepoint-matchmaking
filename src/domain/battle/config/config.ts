@@ -31,6 +31,11 @@ if (battleStartSize < 2 || battleSize < battleStartSize) {
 }
 
 const battleBots = intEnv("MATCHMAKING_BATTLE_BOTS", 10);
+const botFreeSlots = intEnv("MATCHMAKING_BOT_FREE_SLOTS", 2);
+
+if (botFreeSlots < 0 || botFreeSlots >= battleSize) {
+    throw new Error(`Matchmaking config requires 0 ≤ MATCHMAKING_BOT_FREE_SLOTS (${botFreeSlots}) < MATCHMAKING_BATTLE_SIZE (${battleSize})`);
+}
 
 if (battleBots < 0 || battleBots >= battleSize) {
     throw new Error(`Matchmaking config requires 0 ≤ MATCHMAKING_BATTLE_BOTS (${battleBots}) < MATCHMAKING_BATTLE_SIZE (${battleSize})`);
@@ -66,6 +71,12 @@ export const domainBattleConfig = {
      * в битву бота из своего пула по slot. 0 — ботов не звать.
      */
     battleBots,
+    /**
+     * Боты уступают места людям (DODGEPOINT-39): пока в битве есть боты, держится
+     * столько свободных мест — когда до полной битвы не хватает меньше, боты по
+     * одному выходят (bot.leave-request {battleId, profileId}), последние вошедшие первыми.
+     */
+    botFreeSlots,
 };
 
 export default domainBattleConfig;

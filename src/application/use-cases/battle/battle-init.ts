@@ -11,6 +11,12 @@ import ParticipantTypeEnum from "../../../domain/battle/enums/participant-type.e
 /** Сообщение bot.connecting-request: посадить бота slot из пула бот-сервиса в битву. */
 export type BotConnectingRequest = { battleId: string; slot: number };
 
+/** Сообщение bot.leave-request этому боту (DODGEPOINT-39): уступить место людям. */
+export type BotYieldRequest = { battleId: string; profileId: string };
+
+/** Боты уступают места людям: топик команды выйти, размер битвы, сколько мест держать свободными. */
+export type BotYieldConfig = { topic: string; battleSize: number; freeSlots: number };
+
 /** Сколько неудачных входов (битву заняли) допускается до создания своей битвы. */
 const JOIN_ATTEMPTS = 3;
 /**
@@ -37,7 +43,13 @@ const MAX_ROUNDS = 10;
  *
  * Боты в битве (DODGEPOINT-14): когда битву создаёт человек, matchmaking шлёт
  * battleBots запросов bot.connecting-request ({battleId, slot}); боты входят
- * в неё по battleId, первый же бот добирает битву до старта.
+ * в неё по battleId, первый же бот добирает битву до старта. Пул ботов общий
+ * (DODGEPOINT-39): в новую битву заходят только свободные боты.
+ *
+ * Боты уступают места (DODGEPOINT-39, [botYield]): после каждого входа, если
+ * свободных мест меньше freeSlots, а в битве есть боты, лишним ботам уходит
+ * bot.leave-request {battleId, profileId} — последние вошедшие первыми. Выбор
+ * детерминирован: повтор до того, как бот вышел, просит выйти того же бота.
  *
  * Повторный Init игрока, ждущего в набирающейся битве, — heartbeat очереди
  * (клиент опрашивает initBattle раз в секунду).
@@ -56,6 +68,7 @@ export class BattleInitUseCase {
         private readonly botConnectingRequestTopic: string = "bot.connecting-request",
         /** Сколько ботов звать в созданную битву. */
         private readonly battleBots: number = 0,
+        private readonly botYield: BotYieldConfig | null = null,
     ) {
     }
 
@@ -149,6 +162,8 @@ export class BattleInitUseCase {
 
         const {battle, previousStatus} = result;
 
+        await this.yieldToHumans(battle);
+
         if (previousStatus === BattleStatusEnum.Matched) {
             // Добор в идущую битву.
             await this.matched(battle, [profileId]);
@@ -158,6 +173,28 @@ export class BattleInitUseCase {
         }
 
         return battle;
+    }
+
+    /** Свободных мест меньше freeSlots — лишние боты выходят (последние вошедшие первыми). */
+    private async yieldToHumans(battle: BattleEntity): Promise<void> {
+        if (!this.botYield) {
+            return;
+        }
+
+        const {topic, battleSize, freeSlots} = this.botYield;
+        const excess = battle.activePlayerIds.length - (battleSize - freeSlots);
+
+        if (excess <= 0) {
+            return;
+        }
+
+        const bots = battle.activePlayerIds.filter(id => battle.botIds.some(bot => bot.equals(id)));
+
+        for (const bot of bots.slice(-excess).reverse()) {
+            const request: BotYieldRequest = {battleId: battle.id.value, profileId: bot.value};
+
+            await this.jobService.enqueue(topic, request);
+        }
     }
 
     private async matched(battle: BattleEntity, joined: ProfileId[]): Promise<void> {
