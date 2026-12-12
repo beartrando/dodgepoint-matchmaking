@@ -18,6 +18,10 @@ export type Row = {
     humansSeen: boolean;
     humanlessSince: Date | null;
     botsLeaveRequestedAt: Date | null;
+    /** Явно вышедшие (TASK-19). */
+    left?: string[];
+    /** Битва «без ботов» (TASK-21). */
+    noBots?: boolean;
 };
 
 /** Отдать управление: между шагами репозитория вклиниваются параллельные Init. */
@@ -83,13 +87,23 @@ export class InMemoryBattleRepository implements BattleRepository {
         return run;
     }
 
-    async join(profileId: ProfileId, battleId: BattleId, type: ParticipantTypeEnum | null): Promise<BattleJoinResult | null> {
+    async join(profileId: ProfileId, battleId: BattleId, type: ParticipantTypeEnum | null, rejoin: boolean = false): Promise<BattleJoinResult | null> {
         await yieldTurn();
         const row = this.rows.get(battleId.value);
 
         if (!row || !this.isOpen(row) || row.active.length >= this.size || row.active.includes(profileId.value)) {
             return null;
         }
+
+        if (!rejoin && row.left?.includes(profileId.value)) {
+            return null;
+        }
+
+        if (type === ParticipantTypeEnum.Bot && row.noBots) {
+            return null;
+        }
+
+        row.left = (row.left ?? []).filter(id => id !== profileId.value);
 
         const previousStatus = row.status;
         const rejoined = row.players.includes(profileId.value);
@@ -131,8 +145,28 @@ export class InMemoryBattleRepository implements BattleRepository {
         row.active = [];
     }
 
-    async leaveQueue(): Promise<boolean> {
-        return false;
+    async leave(profileId: ProfileId, battleId: BattleId): Promise<BattleJoinResult | null> {
+        await yieldTurn();
+        const row = this.rows.get(battleId.value);
+
+        if (!row || !this.isOpen(row) || !row.active.includes(profileId.value)) {
+            return null;
+        }
+
+        const previousStatus = row.status;
+
+        row.active = row.active.filter(id => id !== profileId.value);
+        row.left = [...(row.left ?? []).filter(id => id !== profileId.value), profileId.value];
+
+        if (previousStatus === BattleStatusEnum.Created) {
+            if (!row.active.length) {
+                row.status = BattleStatusEnum.Cancelled;
+            }
+        } else {
+            this.track(row);
+        }
+
+        return {battle: this.toEntity(row), previousStatus};
     }
 
     readonly touched: string[] = [];
@@ -194,6 +228,7 @@ export class InMemoryBattleRepository implements BattleRepository {
             humansSeen: battle.humansSeen,
             humanlessSince: battle.humanlessSince,
             botsLeaveRequestedAt: battle.botsLeaveRequestedAt,
+            noBots: battle.noBots,
         };
 
         this.rows.set(row.id, row);
@@ -211,6 +246,7 @@ export class InMemoryBattleRepository implements BattleRepository {
             humanlessSince: row.humanlessSince,
             botsLeaveRequestedAt: row.botsLeaveRequestedAt,
             status: new BattleStatus(row.status),
+            noBots: row.noBots ?? false,
         });
     }
 }

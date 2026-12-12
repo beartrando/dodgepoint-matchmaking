@@ -8,14 +8,14 @@ import MatchmakingProtoMapper from "../mappers/matchmaking.proto.mapper";
 import BattleId from "../../../domain/battle/value-objects/battle-id.vo";
 import ProfileId from "../../../domain/profile/value-objects/profile-id.vo";
 import * as emptyProto from "../../../contracts/proto/common/empty";
-import BattleLeaveQueueUseCase from "../../../application/use-cases/battle/battle-leave-queue";
+import BattleLeaveUseCase from "../../../application/use-cases/battle/battle-leave";
 import ParticipantTypeProtoMapper from "../mappers/battle/participant-type.proto.mapper";
 
 
 export class MatchmakingHandler {
     constructor(
         private readonly initUseCase: BattleInitUseCase,
-        private readonly leaveQueueUseCase: BattleLeaveQueueUseCase,
+        private readonly leaveUseCase: BattleLeaveUseCase,
     ) {
     }
 
@@ -27,7 +27,7 @@ export class MatchmakingHandler {
             const {profileId, battleId} = call.request;
 
             if (profileId && battleId) {
-                await this.leaveQueueUseCase.execute(new ProfileId(profileId), new BattleId(battleId));
+                await this.leaveUseCase.execute(new ProfileId(profileId), new BattleId(battleId));
             }
 
             callback(null, emptyProto.Empty.create());
@@ -43,12 +43,14 @@ export class MatchmakingHandler {
     ) {
 
         try {
-            const {profileId, battleId, type} = call.request;
+            const {profileId, battleId, type, rejoin, noBots} = call.request;
 
             const battle = await this.initUseCase.execute(
                 new ProfileId(profileId),
                 battleId ? new BattleId(battleId) : null,
                 ParticipantTypeProtoMapper.toDomain(type),
+                rejoin === true,
+                noBots === true,
             );
 
             const result = battleProto.BattlePropertiesResponse.create({

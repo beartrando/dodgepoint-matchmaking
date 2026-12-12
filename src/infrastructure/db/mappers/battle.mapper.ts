@@ -6,9 +6,10 @@ import BattleStatusMapper from "./battle/status.mapper";
 import ProfileId from "../../../domain/profile/value-objects/profile-id.vo";
 import BattleId from "../../../domain/battle/value-objects/battle-id.vo";
 
+/** left_player_ids меняют только join и leave (TASK-19): save его не перезаписывает. */
 type BattleSaveData = Omit<
     Battle,
-    "createdAt" | "updatedAt"
+    "createdAt" | "updatedAt" | "leftPlayerIds"
 >;
 
 export class BattleDbMapper {
@@ -23,6 +24,7 @@ export class BattleDbMapper {
             humanlessSince: battle.humanlessSince,
             botsLeaveRequestedAt: battle.botsLeaveRequestedAt,
             status: BattleStatusMapper.toPersistence(battle.status),
+            noBots: battle.noBots,
         };
     }
 
@@ -38,6 +40,7 @@ export class BattleDbMapper {
             status: BattleStatusMapper.toDomain(battle.status),
             createdAt: battle.createdAt,
             updatedAt: battle.updatedAt,
+            noBots: battle.noBots,
         });
     }
 }

@@ -17,11 +17,15 @@ export class MatchmakingProtoMapper {
         });
     }
 
-    /** Сообщение matchmaking.matched: свойства битвы и кого engine должен принять. */
-    static toMatched(battle: BattleEntity, joined: ProfileId[]): matchmakingProto.BattleMatched {
+    /**
+     * Сообщение matchmaking.matched: свойства битвы, кого engine должен принять
+     * и кто вышел сам (TASK-19).
+     */
+    static toMatched(battle: BattleEntity, joined: ProfileId[], left: ProfileId[] = []): matchmakingProto.BattleMatched {
         return matchmakingProto.BattleMatched.create({
             battle: MatchmakingProtoMapper.toProperties(battle),
             joinedPlayerIds: joined.map(id => id.value),
+            leftPlayerIds: left.map(id => id.value),
         });
     }
 }

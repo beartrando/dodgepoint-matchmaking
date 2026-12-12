@@ -1,6 +1,6 @@
 import {BattleStatus, PrismaClient} from "@prisma/client";
 
-import BattleRepository, {BattleJoinResult} from "../../../domain/battle/battle.repository";
+import BattleRepository, {BattleJoinResult, BattleLeaveResult} from "../../../domain/battle/battle.repository";
 import BattleEntity from "../../../domain/battle/battle.entity";
 import BattleDbMapper from "../mappers/battle.mapper";
 import BattleStatusMapper from "../mappers/battle/status.mapper";
@@ -105,7 +105,7 @@ export class PrismaBattleRepository implements BattleRepository {
      * и он в ней сейчас не активен. Выбывший или ушедший возвращается: в историю
      * (player_ids) повторно не пишется; бот дописывается в bot_ids. Набравшая battleStartSize битва CREATED переходит в MATCHED.
      */
-    async join(profileId: ProfileId, battleId: BattleId, type: ParticipantTypeEnum | null): Promise<BattleJoinResult | null> {
+    async join(profileId: ProfileId, battleId: BattleId, type: ParticipantTypeEnum | null, rejoin: boolean = false): Promise<BattleJoinResult | null> {
         const bot = type === ParticipantTypeEnum.Bot;
 
         const rows = await this.prisma.$queryRaw<Array<{ previous_status: BattleStatus }>>`
@@ -121,6 +121,7 @@ export class PrismaBattleRepository implements BattleRepository {
                     ELSE array_append(b."player_ids", ${profileId.value})
                 END,
                 "active_player_ids" = array_append(b."active_player_ids", ${profileId.value}),
+                "left_player_ids" = array_remove(b."left_player_ids", ${profileId.value}),
                 "bot_ids" = CASE
                     WHEN ${bot}::boolean AND NOT (${profileId.value} = ANY(b."bot_ids"))
                         THEN array_append(b."bot_ids", ${profileId.value})
@@ -143,6 +144,8 @@ export class PrismaBattleRepository implements BattleRepository {
               AND b."status" IN (${BattleStatus.Created}::"BattleStatus", ${BattleStatus.Matched}::"BattleStatus")
               AND cardinality(b."active_player_ids") < ${this.battleSize}
               AND NOT (${profileId.value} = ANY(b."active_player_ids"))
+              AND (${rejoin}::boolean OR NOT (${profileId.value} = ANY(b."left_player_ids")))
+              AND NOT (${bot}::boolean AND b."no_bots")
             RETURNING previous."status" AS previous_status
         `;
 
@@ -213,22 +216,53 @@ export class PrismaBattleRepository implements BattleRepository {
         });
     }
 
-    async leaveQueue(profileId: ProfileId, battleId: BattleId): Promise<boolean> {
-        const count = await this.prisma.$executeRaw`
-            UPDATE "battles"
-            SET "active_player_ids" = array_remove("active_player_ids", ${profileId.value}),
+    async leave(profileId: ProfileId, battleId: BattleId): Promise<BattleLeaveResult | null> {
+        const rows = await this.prisma.$queryRaw<Array<{ previous_status: BattleStatus }>>`
+            WITH previous AS (
+                SELECT "id", "status", array_remove("active_player_ids", ${profileId.value}) AS "active"
+                FROM "battles"
+                WHERE "id" = ${battleId.value}
+                FOR UPDATE
+            )
+            UPDATE "battles" b
+            SET "active_player_ids" = previous."active",
+                "left_player_ids" = CASE
+                    WHEN ${profileId.value} = ANY(b."left_player_ids") THEN b."left_player_ids"
+                    ELSE array_append(b."left_player_ids", ${profileId.value})
+                END,
                 "status" = CASE
-                    WHEN cardinality(array_remove("active_player_ids", ${profileId.value})) = 0
+                    WHEN b."status" = ${BattleStatus.Created}::"BattleStatus" AND cardinality(previous."active") = 0
                         THEN ${BattleStatus.Cancelled}::"BattleStatus"
-                    ELSE "status"
+                    ELSE b."status"
+                END,
+                "humanless_since" = CASE
+                    WHEN b."status" <> ${BattleStatus.Matched}::"BattleStatus" THEN b."humanless_since"
+                    WHEN b."humans_seen" AND previous."active" <@ b."bot_ids"
+                        THEN COALESCE(b."humanless_since", now())
+                    ELSE NULL
                 END,
                 "updated_at" = now()
-            WHERE "id" = ${battleId.value}
-              AND "status" = ${BattleStatus.Created}::"BattleStatus"
-              AND ${profileId.value} = ANY("active_player_ids")
+            FROM previous
+            WHERE b."id" = previous."id"
+              AND b."status" IN (${BattleStatus.Created}::"BattleStatus", ${BattleStatus.Matched}::"BattleStatus")
+              AND ${profileId.value} = ANY(b."active_player_ids")
+            RETURNING previous."status" AS previous_status
         `;
 
-        return count > 0;
+        if (!rows.length) {
+            return null;
+        }
+
+        const battle = await this.findById(battleId);
+
+        if (!battle) {
+            throw new Error("Battle disappeared after successful update.");
+        }
+
+        return {
+            battle,
+            previousStatus: BattleStatusMapper.toDomain(rows[0].previous_status).value,
+        };
     }
 
     async touchQueue(presences: Array<{ battleId: BattleId; profileId: ProfileId }>): Promise<void> {

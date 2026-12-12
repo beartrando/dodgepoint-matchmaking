@@ -10,6 +10,9 @@ export type BattleJoinResult = {
     previousStatus: BattleStatusEnum;
 };
 
+/** Результат явного выхода: битва после выхода и её статус до выхода. */
+export type BattleLeaveResult = BattleJoinResult;
+
 export interface BattleRepository {
 
     findById(id: BattleId): Promise<BattleEntity | null>;
@@ -31,11 +34,12 @@ export interface BattleRepository {
 
     /**
      * Атомарно посадить игрока в неполную битву; null — не получилось (заполнена,
-     * закончилась, игрок в ней уже активен). Выбывший или ушедший может вернуться.
+     * закончилась, игрок в ней уже активен, игрок вышел из неё сам, а rejoin не задан).
+     * Выбывший может вернуться; вышедший сам — только с rejoin (TASK-19), тогда отметка выхода снимается.
      * Бот (type = Bot) дописывается в bot_ids. Вошёл человек — люди в битве были,
      * отсчёт «только боты» сброшен (trackHumanless).
      */
-    join(profileId: ProfileId, battleId: BattleId, type: ParticipantTypeEnum | null): Promise<BattleJoinResult | null>;
+    join(profileId: ProfileId, battleId: BattleId, type: ParticipantTypeEnum | null, rejoin?: boolean): Promise<BattleJoinResult | null>;
 
     /**
      * Исключить ушедших игроков из активных: место освобождается для добора.
@@ -50,11 +54,12 @@ export interface BattleRepository {
     close(battleId: BattleId, status: BattleStatusEnum): Promise<void>;
 
     /**
-     * Убрать игрока из активных в набирающейся (CREATED) битве (в истории player_ids
-     * он остаётся); опустевшая битва отменяется.
-     * Идущие битвы не трогаются. true — игрок был в очереди этой битвы.
+     * Явный выход (TASK-19): игрок убирается из активных набирающейся (CREATED) или
+     * идущей (MATCHED) битвы и отмечается вышедшим (в истории player_ids он остаётся).
+     * Опустевшая CREATED-битва отменяется; в MATCHED — отсчёт «только боты», как removeActive.
+     * null — игрок в этой битве не активен (повтор, битва закончилась): ничего не меняется.
      */
-    leaveQueue(profileId: ProfileId, battleId: BattleId): Promise<boolean>;
+    leave(profileId: ProfileId, battleId: BattleId): Promise<BattleLeaveResult | null>;
 
     /** Heartbeat (повторный Init): отметить, что игроки ждут в своих набирающихся битвах. */
     touchQueue(presences: Array<{ battleId: BattleId; profileId: ProfileId }>): Promise<void>;

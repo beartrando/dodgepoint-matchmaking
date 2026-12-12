@@ -4,18 +4,13 @@ import JobService from "../../../infrastructure/job/service";
 import {NotFoundError} from "@shared/errors";
 import MatchmakingProtoMapper from "../../../infrastructure/grpc/mappers/matchmaking.proto.mapper";
 import BattleStatusEnum from "../../../domain/battle/enums/battle-status.enum";
+import BattleStatus from "../../../domain/battle/value-objects/battle-status.vo";
 import ProfileId from "../../../domain/profile/value-objects/profile-id.vo";
 import BattleId from "../../../domain/battle/value-objects/battle-id.vo";
 import ParticipantTypeEnum from "../../../domain/battle/enums/participant-type.enum";
 
 /** Сообщение bot.connecting-request: посадить бота slot из пула бот-сервиса в битву. */
 export type BotConnectingRequest = { battleId: string; slot: number };
-
-/** Сообщение bot.leave-request этому боту (DODGEPOINT-39): уступить место людям. */
-export type BotYieldRequest = { battleId: string; profileId: string };
-
-/** Боты уступают места людям: топик команды выйти, размер битвы, сколько мест держать свободными. */
-export type BotYieldConfig = { topic: string; battleSize: number; freeSlots: number };
 
 /** Сколько неудачных входов (битву заняли) допускается до создания своей битвы. */
 const JOIN_ATTEMPTS = 3;
@@ -30,7 +25,9 @@ const MAX_ROUNDS = 10;
  * (набирающихся CREATED и идущих MATCHED) и докидывает в них игроков по мере поступления.
  *
  *  1. Если указан battleId — вход именно в эту битву (если игрок уже активен в ней —
- *     она возвращается; выбывший или ушедший возвращается в неё как новый участник).
+ *     она возвращается; выбывший возвращается в неё как новый участник). Вышедший сам
+ *     (TASK-19) возвращается только с rejoin: без него Init — NOT_FOUND, чтобы
+ *     запоздавший heartbeat после выхода не вернул игрока в очередь.
  *  2. Если игрок уже активен в битве — она и возвращается.
  *  3. Иначе — вход в самую старую неполную битву, где игрок ещё не был.
  *  4. Если таких нет — создаётся новая битва. Создание сериализовано
@@ -46,10 +43,9 @@ const MAX_ROUNDS = 10;
  * в неё по battleId, первый же бот добирает битву до старта. Пул ботов общий
  * (DODGEPOINT-39): в новую битву заходят только свободные боты.
  *
- * Боты уступают места (DODGEPOINT-39, [botYield]): после каждого входа, если
- * свободных мест меньше freeSlots, а в битве есть боты, лишним ботам уходит
- * bot.leave-request {battleId, profileId} — последние вошедшие первыми. Выбор
- * детерминирован: повтор до того, как бот вышел, просит выйти того же бота.
+ * Боты уходят с арены сами (TASK-21): от 15 участников каждый бот раз в 5 с решает,
+ * уйти ли (бот-сервис). Битва «без ботов» (noBots) создаётся всегда новой, ботов
+ * в неё не зовут, бот в неё не входит; люди через обычный Init в неё попадают.
  *
  * Повторный Init игрока, ждущего в набирающейся битве, — heartbeat очереди
  * (клиент опрашивает initBattle раз в секунду).
@@ -68,7 +64,6 @@ export class BattleInitUseCase {
         private readonly botConnectingRequestTopic: string = "bot.connecting-request",
         /** Сколько ботов звать в созданную битву. */
         private readonly battleBots: number = 0,
-        private readonly botYield: BotYieldConfig | null = null,
     ) {
     }
 
@@ -76,6 +71,8 @@ export class BattleInitUseCase {
         profileId: ProfileId,
         battleId?: BattleId | null,
         type: ParticipantTypeEnum | null = null,
+        rejoin: boolean = false,
+        noBots: boolean = false,
     ): Promise<BattleEntity> {
         if (battleId) {
             const existing = await this.battleRepository.findById(battleId);
@@ -84,7 +81,7 @@ export class BattleInitUseCase {
                 return this.touched(existing, profileId);
             }
 
-            const battle = await this.join(profileId, battleId, type);
+            const battle = await this.join(profileId, battleId, type, rejoin);
 
             if (!battle) {
                 throw new NotFoundError('battle ' + battleId.value);
@@ -97,6 +94,10 @@ export class BattleInitUseCase {
 
         if (current) {
             return this.touched(current, profileId);
+        }
+
+        if (noBots && type !== ParticipantTypeEnum.Bot) {
+            return this.withoutBots(profileId, type);
         }
 
         let failedJoins = 0;
@@ -123,6 +124,23 @@ export class BattleInitUseCase {
         }
 
         return this.withBots(await this.battleRepository.save(BattleEntity.createNew(profileId, type)), type);
+    }
+
+    /**
+     * Кнопка «без ботов» (TASK-21): всегда своя новая битва, без поиска неполных и без
+     * ботов. Ждать второго игрока некому — битва сразу уходит в engine (MATCHED),
+     * остальные люди добираются в неё обычным Init.
+     */
+    private async withoutBots(profileId: ProfileId, type: ParticipantTypeEnum | null): Promise<BattleEntity> {
+        const created = BattleEntity.createNew(profileId, type, true);
+
+        created.status = new BattleStatus(BattleStatusEnum.Matched);
+
+        const battle = await this.battleRepository.save(created);
+
+        await this.matched(battle, battle.activePlayerIds);
+
+        return battle;
     }
 
     /** Битву создал человек — позвать в неё ботов. */
@@ -153,16 +171,15 @@ export class BattleInitUseCase {
         profileId: ProfileId,
         battleId: BattleId,
         type: ParticipantTypeEnum | null,
+        rejoin: boolean = false,
     ): Promise<BattleEntity | null> {
-        const result = await this.battleRepository.join(profileId, battleId, type);
+        const result = await this.battleRepository.join(profileId, battleId, type, rejoin);
 
         if (!result) {
             return null;
         }
 
         const {battle, previousStatus} = result;
-
-        await this.yieldToHumans(battle);
 
         if (previousStatus === BattleStatusEnum.Matched) {
             // Добор в идущую битву.
@@ -173,28 +190,6 @@ export class BattleInitUseCase {
         }
 
         return battle;
-    }
-
-    /** Свободных мест меньше freeSlots — лишние боты выходят (последние вошедшие первыми). */
-    private async yieldToHumans(battle: BattleEntity): Promise<void> {
-        if (!this.botYield) {
-            return;
-        }
-
-        const {topic, battleSize, freeSlots} = this.botYield;
-        const excess = battle.activePlayerIds.length - (battleSize - freeSlots);
-
-        if (excess <= 0) {
-            return;
-        }
-
-        const bots = battle.activePlayerIds.filter(id => battle.botIds.some(bot => bot.equals(id)));
-
-        for (const bot of bots.slice(-excess).reverse()) {
-            const request: BotYieldRequest = {battleId: battle.id.value, profileId: bot.value};
-
-            await this.jobService.enqueue(topic, request);
-        }
     }
 
     private async matched(battle: BattleEntity, joined: ProfileId[]): Promise<void> {

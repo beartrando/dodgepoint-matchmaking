@@ -15,7 +15,7 @@ import messageProducersConfig from "../infrastructure/message/configs/producers.
 import PrismaBattleRepository from "../infrastructure/db/repositories/prisma-battle.repository";
 import domainBattleConfig from "../domain/battle/config/config";
 import BattleInitUseCase from "../application/use-cases/battle/battle-init";
-import BattleLeaveQueueUseCase from "../application/use-cases/battle/battle-leave-queue";
+import BattleLeaveUseCase from "../application/use-cases/battle/battle-leave";
 import BattleExpireQueueUseCase from "../application/use-cases/battle/battle-expire-queue";
 import BattleHumanlessLeaveUseCase from "../application/use-cases/battle/battle-humanless-leave";
 import QueueSweeper from "../infrastructure/queue/queue-sweeper";
@@ -43,11 +43,6 @@ function buildApplication() {
         messageProducersConfig.matchmakingMatched,
         messageProducersConfig.botConnectingRequest,
         domainBattleConfig.battleBots,
-        {
-            topic: messageProducersConfig.botLeaveRequest,
-            battleSize: domainBattleConfig.battleSize,
-            freeSlots: domainBattleConfig.botFreeSlots,
-        },
     );
 
     // События engine: освобождение мест и завершение битв
@@ -72,7 +67,7 @@ function buildApplication() {
     const healthHandler = new HealthHandler(healthUseCase, statusUseCase, livezUseCase, readyzUseCase);
     const matchmakingHandler = new MatchmakingHandler(
         battleInitUseCase,
-        new BattleLeaveQueueUseCase(battleRepository),
+        new BattleLeaveUseCase(battleRepository, jobService, messageProducersConfig.matchmakingMatched),
     );
 
     const queueSweeper = new QueueSweeper(

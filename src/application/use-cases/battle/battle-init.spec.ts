@@ -40,7 +40,7 @@ describe("BattleInitUseCase: вход по battleId", () => {
             join: jest.fn(),
             removeActive: jest.fn(),
             close: jest.fn(),
-            leaveQueue: jest.fn(),
+            leave: jest.fn(),
             touchQueue: jest.fn(),
             expireQueue: jest.fn(),
         };
