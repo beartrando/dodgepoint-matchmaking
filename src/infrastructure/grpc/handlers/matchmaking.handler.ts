@@ -43,7 +43,7 @@ export class MatchmakingHandler {
     ) {
 
         try {
-            const {profileId, battleId, type, rejoin, noBots} = call.request;
+            const {profileId, battleId, type, rejoin, noBots, training} = call.request;
 
             const battle = await this.initUseCase.execute(
                 new ProfileId(profileId),
@@ -51,6 +51,7 @@ export class MatchmakingHandler {
                 ParticipantTypeProtoMapper.toDomain(type),
                 rejoin === true,
                 noBots === true,
+                training === true,
             );
 
             const result = battleProto.BattlePropertiesResponse.create({

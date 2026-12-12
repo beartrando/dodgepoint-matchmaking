@@ -26,6 +26,7 @@ export class MatchmakingProtoMapper {
             battle: MatchmakingProtoMapper.toProperties(battle),
             joinedPlayerIds: joined.map(id => id.value),
             leftPlayerIds: left.map(id => id.value),
+            training: battle.training,
         });
     }
 }

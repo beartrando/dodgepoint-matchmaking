@@ -25,6 +25,7 @@ export class BattleDbMapper {
             botsLeaveRequestedAt: battle.botsLeaveRequestedAt,
             status: BattleStatusMapper.toPersistence(battle.status),
             noBots: battle.noBots,
+            training: battle.training,
         };
     }
 
@@ -41,6 +42,7 @@ export class BattleDbMapper {
             createdAt: battle.createdAt,
             updatedAt: battle.updatedAt,
             noBots: battle.noBots,
+            training: battle.training,
         });
     }
 }

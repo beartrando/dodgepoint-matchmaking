@@ -93,6 +93,7 @@ export class PrismaBattleRepository implements BattleRepository {
             WHERE "status" IN (${BattleStatus.Created}::"BattleStatus", ${BattleStatus.Matched}::"BattleStatus")
               AND cardinality("active_player_ids") < ${this.battleSize}
               AND NOT (${profileId.value} = ANY("player_ids"))
+              AND NOT "training"
             ORDER BY "created_at" ASC
             LIMIT 1
         `;
@@ -146,6 +147,7 @@ export class PrismaBattleRepository implements BattleRepository {
               AND NOT (${profileId.value} = ANY(b."active_player_ids"))
               AND (${rejoin}::boolean OR NOT (${profileId.value} = ANY(b."left_player_ids")))
               AND NOT (${bot}::boolean AND b."no_bots")
+              AND (NOT b."training" OR ${bot}::boolean OR previous."rejoined")
             RETURNING previous."status" AS previous_status
         `;
 

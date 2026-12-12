@@ -33,6 +33,8 @@ model Battle {
   leftPlayerIds   String[]     @default([]) @map("left_player_ids")
   /// Битва «без ботов» (TASK-21): ботов не зовут, бот в неё не входит.
   noBots          Boolean      @default(false) @map("no_bots")
+  /// Тренировка (TASK-2): личная битва игрока с ботами, подбор её не видит.
+  training        Boolean      @default(false)
   // В битве уже были люди (кто-то не из bot_ids входил в неё).
   humansSeen      Boolean      @default(false) @map("humans_seen")
   // С какого момента в битве только боты (люди были и все ушли); null — люди есть.

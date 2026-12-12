@@ -15,6 +15,7 @@ export type BattleEntityProps = {
     botsLeaveRequestedAt?: Date | null;
     status?: BattleStatus;
     noBots?: boolean;
+    training?: boolean;
     createdAt?: Date;
     updatedAt?: Date;
 };
@@ -38,6 +39,8 @@ export class BattleEntity {
         readonly updatedAt: Date,
         /** Битва «без ботов» (TASK-21): ботов не зовут, бот в неё не входит. */
         readonly noBots: boolean = false,
+        /** Тренировка (TASK-2): личная битва игрока с ботами, подбор её не видит. */
+        readonly training: boolean = false,
     ) {
     }
 
@@ -56,15 +59,17 @@ export class BattleEntity {
             props.createdAt ?? now,
             props.updatedAt ?? now,
             props.noBots ?? false,
+            props.training ?? false,
         );
     }
 
-    static createNew(profileId: ProfileId, type: ParticipantTypeEnum | null = null, noBots: boolean = false): BattleEntity {
+    static createNew(profileId: ProfileId, type: ParticipantTypeEnum | null = null, noBots: boolean = false, training: boolean = false): BattleEntity {
         return BattleEntity.create({
             playerIds: new BattlePlayerIds([profileId]),
             botIds: type === ParticipantTypeEnum.Bot ? [profileId] : [],
             humansSeen: type !== ParticipantTypeEnum.Bot,
             noBots,
+            training,
         });
     }
 

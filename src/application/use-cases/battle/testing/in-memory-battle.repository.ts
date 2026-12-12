@@ -22,6 +22,8 @@ export type Row = {
     left?: string[];
     /** Битва «без ботов» (TASK-21). */
     noBots?: boolean;
+    /** Тренировка (TASK-2). */
+    training?: boolean;
 };
 
 /** Отдать управление: между шагами репозитория вклиниваются параллельные Init. */
@@ -100,6 +102,10 @@ export class InMemoryBattleRepository implements BattleRepository {
         }
 
         if (type === ParticipantTypeEnum.Bot && row.noBots) {
+            return null;
+        }
+
+        if (row.training && type !== ParticipantTypeEnum.Bot && !row.players.includes(profileId.value)) {
             return null;
         }
 
@@ -213,7 +219,7 @@ export class InMemoryBattleRepository implements BattleRepository {
 
     private incomplete(profileId: ProfileId): Row | undefined {
         return this.battles()
-            .filter(r => this.isOpen(r) && r.active.length < this.size && !r.players.includes(profileId.value))
+            .filter(r => this.isOpen(r) && !r.training && r.active.length < this.size && !r.players.includes(profileId.value))
             .sort((a, b) => a.seq - b.seq)[0];
     }
 
@@ -229,6 +235,7 @@ export class InMemoryBattleRepository implements BattleRepository {
             humanlessSince: battle.humanlessSince,
             botsLeaveRequestedAt: battle.botsLeaveRequestedAt,
             noBots: battle.noBots,
+            training: battle.training,
         };
 
         this.rows.set(row.id, row);
@@ -247,6 +254,7 @@ export class InMemoryBattleRepository implements BattleRepository {
             botsLeaveRequestedAt: row.botsLeaveRequestedAt,
             status: new BattleStatus(row.status),
             noBots: row.noBots ?? false,
+            training: row.training ?? false,
         });
     }
 }

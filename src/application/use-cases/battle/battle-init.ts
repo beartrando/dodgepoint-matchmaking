@@ -47,6 +47,9 @@ const MAX_ROUNDS = 10;
  * уйти ли (бот-сервис). Битва «без ботов» (noBots) создаётся всегда новой, ботов
  * в неё не зовут, бот в неё не входит; люди через обычный Init в неё попадают.
  *
+ * Тренировка (training, TASK-2): всегда новая личная битва, сразу уходит в engine, в неё
+ * зовут ботов (в engine они не стреляют). Подбор её не видит, другой человек в неё не входит.
+ *
  * Повторный Init игрока, ждущего в набирающейся битве, — heartbeat очереди
  * (клиент опрашивает initBattle раз в секунду).
  *
@@ -73,6 +76,7 @@ export class BattleInitUseCase {
         type: ParticipantTypeEnum | null = null,
         rejoin: boolean = false,
         noBots: boolean = false,
+        training: boolean = false,
     ): Promise<BattleEntity> {
         if (battleId) {
             const existing = await this.battleRepository.findById(battleId);
@@ -96,8 +100,14 @@ export class BattleInitUseCase {
             return this.touched(current, profileId);
         }
 
-        if (noBots && type !== ParticipantTypeEnum.Bot) {
-            return this.withoutBots(profileId, type);
+        if (type !== ParticipantTypeEnum.Bot) {
+            if (training) {
+                return this.withBots(await this.startAlone(BattleEntity.createNew(profileId, type, false, true)), type);
+            }
+
+            if (noBots) {
+                return this.startAlone(BattleEntity.createNew(profileId, type, true));
+            }
         }
 
         let failedJoins = 0;
@@ -127,13 +137,10 @@ export class BattleInitUseCase {
     }
 
     /**
-     * Кнопка «без ботов» (TASK-21): всегда своя новая битва, без поиска неполных и без
-     * ботов. Ждать второго игрока некому — битва сразу уходит в engine (MATCHED),
-     * остальные люди добираются в неё обычным Init.
+     * «Без ботов» (TASK-21) и тренировка (TASK-2): всегда своя новая битва, без поиска
+     * неполных. Второго игрока не ждём — битва сразу уходит в engine (MATCHED).
      */
-    private async withoutBots(profileId: ProfileId, type: ParticipantTypeEnum | null): Promise<BattleEntity> {
-        const created = BattleEntity.createNew(profileId, type, true);
-
+    private async startAlone(created: BattleEntity): Promise<BattleEntity> {
         created.status = new BattleStatus(BattleStatusEnum.Matched);
 
         const battle = await this.battleRepository.save(created);

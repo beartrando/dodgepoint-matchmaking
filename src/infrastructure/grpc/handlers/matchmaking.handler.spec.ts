@@ -49,6 +49,7 @@ describe('MatchmakingHandler', () => {
             null,
             false,
             false,
+            false,
         );
     });
 
@@ -64,7 +65,7 @@ describe('MatchmakingHandler', () => {
         const [err, result] = await runInit({profileId: 'bot-1', battleId: '', type: ParticipantType.PARTICIPANT_TYPE_BOT});
 
         expect(err).toBeNull();
-        expect(useCase.execute).toHaveBeenCalledWith(expect.anything(), null, ParticipantTypeEnum.Bot, false, false);
+        expect(useCase.execute).toHaveBeenCalledWith(expect.anything(), null, ParticipantTypeEnum.Bot, false, false, false);
         expect(result.properties.botIds).toEqual(['bot-1']);
         expect(result.properties.activePlayerIds).toEqual(['bot-1']);
     });
