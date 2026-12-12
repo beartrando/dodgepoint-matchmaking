@@ -88,14 +88,15 @@ describe("BattleInitUseCase: добор в битву размером 20", () =
         expect(enqueue).not.toHaveBeenCalled();
     });
 
-    it("повторный Init в идущей битве очередь не трогает и в engine не уходит", async () => {
+    it("повторный Init в сформированной битве очередь не трогает, приём уходит в engine заново (TASK-17)", async () => {
         await Promise.all([useCase.execute(player(1)), useCase.execute(player(2))]);
         enqueue.mockClear();
 
         await useCase.execute(player(1));
 
         expect(repository.touched).toEqual([]);
-        expect(enqueue).not.toHaveBeenCalled();
+        expect(enqueue).toHaveBeenCalledTimes(1);
+        expect(enqueue.mock.calls[0][1].joinedPlayerIds).toEqual([player(1).value]);
     });
 
     it("выбывший возвращается в свою идущую битву по battleId — engine получает только его", async () => {

@@ -21,6 +21,7 @@ import BattleHumanlessLeaveUseCase from "../application/use-cases/battle/battle-
 import QueueSweeper from "../infrastructure/queue/queue-sweeper";
 import MatchmakingHandler from "../infrastructure/grpc/handlers/matchmaking.handler";
 import BattleUpdatedUseCase from "../application/use-cases/battle/battle-updated";
+import BattleFlowMetrics from "../infrastructure/telemetry/battle-flow.metrics";
 import BattleUpdatedConsumer from "../infrastructure/message/consumers/battle-updated.consumer";
 import BattleTerminatedConsumer from "../infrastructure/message/consumers/battle-terminated.consumer";
 import messageConsumersConfig from "../infrastructure/message/configs/consumers.config";
@@ -43,6 +44,7 @@ function buildApplication() {
         messageProducersConfig.matchmakingMatched,
         messageProducersConfig.botConnectingRequest,
         domainBattleConfig.battleBots,
+        new BattleFlowMetrics(),
     );
 
     // События engine: освобождение мест и завершение битв
@@ -62,7 +64,7 @@ function buildApplication() {
     const healthUseCase = new HealthUseCase(dbService, messageService, jobService);
     const statusUseCase = new StatusUseCase();
     const livezUseCase = new LivezUseCase();
-    const readyzUseCase = new ReadyzUseCase();
+    const readyzUseCase = new ReadyzUseCase(messageService);
 
     const healthHandler = new HealthHandler(healthUseCase, statusUseCase, livezUseCase, readyzUseCase);
     const matchmakingHandler = new MatchmakingHandler(

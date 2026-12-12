@@ -8,6 +8,7 @@ import BattleStatus from "../../../domain/battle/value-objects/battle-status.vo"
 import ProfileId from "../../../domain/profile/value-objects/profile-id.vo";
 import BattleId from "../../../domain/battle/value-objects/battle-id.vo";
 import ParticipantTypeEnum from "../../../domain/battle/enums/participant-type.enum";
+import type {BattleFlowObserver} from "../../../infrastructure/telemetry/battle-flow.metrics";
 
 /** Сообщение bot.connecting-request: посадить бота slot из пула бот-сервиса в битву. */
 export type BotConnectingRequest = { battleId: string; slot: number };
@@ -53,6 +54,11 @@ const MAX_ROUNDS = 10;
  * Повторный Init игрока, ждущего в набирающейся битве, — heartbeat очереди
  * (клиент опрашивает initBattle раз в секунду).
  *
+ * Повторный Init игрока, который по данным matchmaking уже в сформированной битве, —
+ * признак, что engine его приём не подтвердил (иначе orchestration нашла бы идущую битву
+ * в battle). Сообщение matchmaking.matched отправляется заново (TASK-17); для engine
+ * повтор безвреден: битва не создаётся второй раз, активный участник не трогается.
+ *
  * О входе engine узнаёт из Kafka matchmaking.matched (BattleMatched): битва CREATED,
  * набравшая battleStartSize, уходит в engine со всеми активными игроками; в идущую
  * битву игрок добавляется тем же сообщением. На поле игрок появляется, когда
@@ -67,6 +73,7 @@ export class BattleInitUseCase {
         private readonly botConnectingRequestTopic: string = "bot.connecting-request",
         /** Сколько ботов звать в созданную битву. */
         private readonly battleBots: number = 0,
+        private readonly flow?: BattleFlowObserver,
     ) {
     }
 
@@ -88,6 +95,7 @@ export class BattleInitUseCase {
             const battle = await this.join(profileId, battleId, type, rejoin);
 
             if (!battle) {
+                this.flow?.step("rejected", battleId.value, profileId.value);
                 throw new NotFoundError('battle ' + battleId.value);
             }
 
@@ -129,11 +137,17 @@ export class BattleInitUseCase {
             const created = await this.battleRepository.createIfNoIncomplete(BattleEntity.createNew(profileId, type), profileId);
 
             if (created) {
+                this.flow?.step("queued", created.id.value, profileId.value);
+
                 return this.withBots(created, type);
             }
         }
 
-        return this.withBots(await this.battleRepository.save(BattleEntity.createNew(profileId, type)), type);
+        const created = await this.battleRepository.save(BattleEntity.createNew(profileId, type));
+
+        this.flow?.step("queued", created.id.value, profileId.value);
+
+        return this.withBots(created, type);
     }
 
     /**
@@ -146,6 +160,7 @@ export class BattleInitUseCase {
         const battle = await this.battleRepository.save(created);
 
         await this.matched(battle, battle.activePlayerIds);
+        battle.activePlayerIds.forEach(id => this.flow?.step("matched", battle.id.value, id.value));
 
         return battle;
     }
@@ -165,10 +180,16 @@ export class BattleInitUseCase {
         return battle;
     }
 
-    /** Игрок ждёт в набирающейся битве: heartbeat продлевает её жизнь в очереди. */
+    /**
+     * Игрок уже в битве. Набирается — heartbeat продлевает её жизнь в очереди;
+     * сформирована — engine приём не подтвердил, сообщение отправляется заново.
+     */
     private async touched(battle: BattleEntity, profileId: ProfileId): Promise<BattleEntity> {
         if (battle.status.value === BattleStatusEnum.Created) {
             await this.battleRepository.touchQueue([{battleId: battle.id, profileId}]);
+        } else if (battle.status.value === BattleStatusEnum.Matched) {
+            await this.matched(battle, [profileId]);
+            this.flow?.step("republished", battle.id.value, profileId.value);
         }
 
         return battle;
@@ -191,9 +212,13 @@ export class BattleInitUseCase {
         if (previousStatus === BattleStatusEnum.Matched) {
             // Добор в идущую битву.
             await this.matched(battle, [profileId]);
+            this.flow?.step("joined", battle.id.value, profileId.value);
         } else if (battle.status.value === BattleStatusEnum.Matched) {
             // Битва набрала battleStartSize — старт со всеми, кто сейчас в ней.
             await this.matched(battle, battle.activePlayerIds);
+            battle.activePlayerIds.forEach(id => this.flow?.step("matched", battle.id.value, id.value));
+        } else {
+            this.flow?.step("queued", battle.id.value, profileId.value);
         }
 
         return battle;

@@ -13,6 +13,44 @@ jest.mock("@shared/logger", () => ({
 const HUMAN = new ProfileId("human-1");
 const HUMAN_2 = new ProfileId("human-2");
 
+describe("BattleInitUseCase: engine не подтвердил приём (TASK-17)", () => {
+    const setup = () => {
+        const enqueue = jest.fn();
+        const flow = {step: jest.fn()};
+        const useCase = new BattleInitUseCase(
+            new InMemoryBattleRepository(20, 2), {enqueue} as unknown as JobService,
+            "matchmaking.matched", "bot.connecting-request", 0, flow,
+        );
+
+        return {enqueue, flow, useCase};
+    };
+
+    it("повторный Init в сформированной битве — matchmaking.matched уходит заново", async () => {
+        const {enqueue, flow, useCase} = setup();
+        const battle = await useCase.execute(HUMAN);
+        await useCase.execute(HUMAN_2);
+        enqueue.mockClear();
+
+        await useCase.execute(HUMAN, battle.id);
+        await useCase.execute(HUMAN);
+
+        expect(enqueue.mock.calls.map(([topic, m]) => [topic, m.battle.id, m.joinedPlayerIds])).toEqual([
+            ["matchmaking.matched", battle.id.value, ["human-1"]],
+            ["matchmaking.matched", battle.id.value, ["human-1"]],
+        ]);
+        expect(flow.step.mock.calls.map(([step]) => step)).toEqual(["queued", "matched", "matched", "republished", "republished"]);
+    });
+
+    it("heartbeat в очереди ничего в engine не шлёт", async () => {
+        const {enqueue, useCase} = setup();
+        const battle = await useCase.execute(HUMAN);
+
+        await useCase.execute(HUMAN, battle.id);
+
+        expect(enqueue).not.toHaveBeenCalled();
+    });
+});
+
 describe("BattleInitUseCase: тренировка (TASK-2)", () => {
     let enqueue: jest.Mock;
     let repository: InMemoryBattleRepository;
