@@ -132,6 +132,41 @@ describe("BattleInitUseCase: боты места не уступают, кноп
         expect(joined.botIds).toEqual([]);
     });
 
+    const noBots = (profileId: ProfileId) => useCase.execute(profileId, null, null, false, true);
+    const matchedJoined = () => enqueue.mock.calls
+        .filter(([topic]) => topic === "matchmaking.matched")
+        .map(([, m]) => m.joinedPlayerIds);
+
+    it("TASK-39: двое «без ботов» одновременно — одна битва", async () => {
+        const [a, b] = await Promise.all([noBots(HUMAN), noBots(HUMAN_2)]);
+
+        expect(a.id.value).toBe(b.id.value);
+        expect(repository.battles()).toHaveLength(1);
+        expect(repository.battles()[0].active).toEqual(["human-1", "human-2"]);
+        expect(enqueue.mock.calls.filter(([topic]) => topic === "bot.connecting-request")).toEqual([]);
+    });
+
+    it("TASK-39: «без ботов» входит в уже идущую битву «без ботов», а не создаёт новую", async () => {
+        const first = await noBots(HUMAN);
+        enqueue.mockClear();
+
+        const second = await noBots(HUMAN_2);
+
+        expect(second.id.value).toBe(first.id.value);
+        expect(second.noBots).toBe(true);
+        // Добор в идущую битву: engine получает только нового игрока.
+        expect(matchedJoined()).toEqual([["human-2"]]);
+    });
+
+    it("TASK-39: обычное «Играть» при неполной битве «без ботов» садит в неё", async () => {
+        const quiet = await noBots(HUMAN);
+
+        const regular = await useCase.execute(HUMAN_2);
+
+        expect(regular.id.value).toBe(quiet.id.value);
+        expect(regular.botIds).toEqual([]);
+    });
+
     it("«без ботов» у игрока, который уже в битве, — возвращается его битва", async () => {
         const current = await useCase.execute(HUMAN);
 

@@ -69,9 +69,9 @@ export class InMemoryBattleRepository implements BattleRepository {
         return row ? this.toEntity(row) : null;
     }
 
-    async findIncompleteForProfile(profileId: ProfileId): Promise<BattleEntity | null> {
+    async findIncompleteForProfile(profileId: ProfileId, noBotsOnly: boolean = false): Promise<BattleEntity | null> {
         await yieldTurn();
-        const row = this.incomplete(profileId);
+        const row = this.incomplete(profileId, noBotsOnly);
 
         return row ? this.toEntity(row) : null;
     }
@@ -80,7 +80,7 @@ export class InMemoryBattleRepository implements BattleRepository {
         const run = this.createLock.then(async () => {
             await yieldTurn();
 
-            return this.incomplete(profileId) ? null : this.toEntity(this.insert(battle));
+            return this.incomplete(profileId, battle.noBots) ? null : this.toEntity(this.insert(battle));
         });
 
         this.createLock = run.catch(() => undefined);
@@ -221,9 +221,10 @@ export class InMemoryBattleRepository implements BattleRepository {
         return row.status === BattleStatusEnum.Created || row.status === BattleStatusEnum.Matched;
     }
 
-    private incomplete(profileId: ProfileId): Row | undefined {
+    private incomplete(profileId: ProfileId, noBotsOnly: boolean = false): Row | undefined {
         return this.battles()
             .filter(r => this.isOpen(r) && !r.training && r.active.length < this.size && !r.active.includes(profileId.value))
+            .filter(r => !noBotsOnly || r.noBots)
             .sort((a, b) => a.seq - b.seq)[0];
     }
 

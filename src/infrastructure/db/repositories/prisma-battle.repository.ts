@@ -58,8 +58,8 @@ export class PrismaBattleRepository implements BattleRepository {
         return battle ? BattleDbMapper.toDomain(battle) : null;
     }
 
-    async findIncompleteForProfile(profileId: ProfileId): Promise<BattleEntity | null> {
-        const id = await this.incompleteIdForProfile(this.prisma, profileId);
+    async findIncompleteForProfile(profileId: ProfileId, noBotsOnly: boolean = false): Promise<BattleEntity | null> {
+        const id = await this.incompleteIdForProfile(this.prisma, profileId, noBotsOnly);
 
         return id ? this.findById(new BattleId(id)) : null;
     }
@@ -72,7 +72,7 @@ export class PrismaBattleRepository implements BattleRepository {
         return this.prisma.$transaction(async tx => {
             await tx.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock(${CREATE_BATTLE_LOCK_KEY}::bigint)`;
 
-            if (await this.incompleteIdForProfile(tx, profileId)) {
+            if (await this.incompleteIdForProfile(tx, profileId, battle.noBots)) {
                 return null;
             }
 
@@ -84,11 +84,12 @@ export class PrismaBattleRepository implements BattleRepository {
 
     /**
      * Самая старая неполная битва в очереди, где игрок сейчас не активен (TASK-33):
-     * прошлая битва (выбыл, вышел сам) тоже подходит.
+     * прошлая битва (выбыл, вышел сам) тоже подходит. noBotsOnly — только «без ботов» (TASK-39).
      */
     private async incompleteIdForProfile(
         client: Pick<PrismaClient, "$queryRaw">,
         profileId: ProfileId,
+        noBotsOnly: boolean,
     ): Promise<string | null> {
         const rows = await client.$queryRaw<Array<{ id: string }>>`
             SELECT "id"
@@ -97,6 +98,7 @@ export class PrismaBattleRepository implements BattleRepository {
               AND cardinality("active_player_ids") < ${this.battleSize}
               AND NOT (${profileId.value} = ANY("active_player_ids"))
               AND NOT "training"
+              AND (NOT ${noBotsOnly}::boolean OR "no_bots")
             ORDER BY "created_at" ASC
             LIMIT 1
         `;

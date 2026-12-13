@@ -47,8 +47,9 @@ const MAX_ROUNDS = 10;
  * (DODGEPOINT-39): в новую битву заходят только свободные боты.
  *
  * Боты уходят с арены сами (TASK-21): от 15 участников каждый бот раз в 5 с решает,
- * уйти ли (бот-сервис). Битва «без ботов» (noBots) создаётся всегда новой, ботов
- * в неё не зовут, бот в неё не входит; люди через обычный Init в неё попадают.
+ * уйти ли (бот-сервис). «Без ботов» (noBots, TASK-39): игрок входит в самую старую неполную
+ * битву «без ботов», нет такой — создаётся новая (сериализовано, как обычная) и сразу уходит
+ * в engine. Ботов в неё не зовут, бот в неё не входит; обычное «Играть» в неё попадает.
  *
  * Тренировка (training, TASK-2): всегда новая личная битва, сразу уходит в engine, в неё
  * зовут ботов (в engine они не стреляют). Подбор её не видит, другой человек в неё не входит.
@@ -115,15 +116,13 @@ export class BattleInitUseCase {
                 return this.withBots(await this.startAlone(BattleEntity.createNew(profileId, type, false, true)), type);
             }
 
-            if (noBots) {
-                return this.startAlone(BattleEntity.createNew(profileId, type, true));
-            }
         }
 
+        const onlyNoBots = noBots && type !== ParticipantTypeEnum.Bot;
         let failedJoins = 0;
 
         for (let round = 0; round < MAX_ROUNDS && failedJoins < JOIN_ATTEMPTS; round++) {
-            const candidate = await this.battleRepository.findIncompleteForProfile(profileId);
+            const candidate = await this.battleRepository.findIncompleteForProfile(profileId, onlyNoBots);
 
             if (candidate) {
                 const battle = await this.join(profileId, candidate.id, type, true);
@@ -136,25 +135,47 @@ export class BattleInitUseCase {
                 continue;
             }
 
-            const created = await this.battleRepository.createIfNoIncomplete(BattleEntity.createNew(profileId, type), profileId);
+            const created = await this.battleRepository.createIfNoIncomplete(this.newBattle(profileId, type, onlyNoBots), profileId);
 
             if (created) {
-                this.flow?.step("queued", created.id.value, profileId.value);
-
-                return this.withBots(created, type);
+                return this.opened(created, profileId, type);
             }
         }
 
-        const created = await this.battleRepository.save(BattleEntity.createNew(profileId, type));
-
-        this.flow?.step("queued", created.id.value, profileId.value);
-
-        return this.withBots(created, type);
+        return this.opened(await this.battleRepository.save(this.newBattle(profileId, type, onlyNoBots)), profileId, type);
     }
 
     /**
-     * «Без ботов» (TASK-21) и тренировка (TASK-2): всегда своя новая битва, без поиска
-     * неполных. Второго игрока не ждём — битва сразу уходит в engine (MATCHED).
+     * Новая битва для подбора. «Без ботов» (TASK-39) второго игрока не ждёт — сразу
+     * MATCHED и уходит в engine; следующий «без ботов» входит в неё добором.
+     */
+    private newBattle(profileId: ProfileId, type: ParticipantTypeEnum | null, noBots: boolean): BattleEntity {
+        const battle = BattleEntity.createNew(profileId, type, noBots);
+
+        if (noBots) {
+            battle.status = new BattleStatus(BattleStatusEnum.Matched);
+        }
+
+        return battle;
+    }
+
+    /** Битва создана подбором: «без ботов» — в engine, обычная — в очередь, ботов зовут. */
+    private async opened(battle: BattleEntity, profileId: ProfileId, type: ParticipantTypeEnum | null): Promise<BattleEntity> {
+        if (battle.noBots) {
+            await this.matched(battle, battle.activePlayerIds);
+            this.flow?.step("matched", battle.id.value, profileId.value);
+
+            return battle;
+        }
+
+        this.flow?.step("queued", battle.id.value, profileId.value);
+
+        return this.withBots(battle, type);
+    }
+
+    /**
+     * Тренировка (TASK-2): всегда своя новая битва, без поиска неполных. Второго игрока
+     * не ждём — битва сразу уходит в engine (MATCHED).
      */
     private async startAlone(created: BattleEntity): Promise<BattleEntity> {
         created.status = new BattleStatus(BattleStatusEnum.Matched);
