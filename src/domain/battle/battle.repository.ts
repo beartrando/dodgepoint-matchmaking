@@ -13,6 +13,13 @@ export type BattleJoinResult = {
 /** Результат явного выхода: битва после выхода и её статус до выхода. */
 export type BattleLeaveResult = BattleJoinResult;
 
+/**
+ * Отправка команды о закрытой битве в той же транзакции, что и закрытие.
+ * tx — транзакция хранилища (для Prisma — Prisma.TransactionClient); ошибка
+ * откатывает закрытие.
+ */
+export type BattleCloseCommand = (battleId: BattleId, tx: unknown) => Promise<void>;
+
 export interface BattleRepository {
 
     findById(id: BattleId): Promise<BattleEntity | null>;
@@ -68,14 +75,12 @@ export interface BattleRepository {
     expireQueue(since: Date): Promise<BattleId[]>;
 
     /**
-     * Идущие (MATCHED) битвы, где только боты с момента since или раньше и команда
-     * ботам выйти ещё не отправлялась: отмечаются отправленными (атомарно, между
-     * экземплярами) и возвращаются.
+     * Завершить идущие (MATCHED) битвы, где людей нет с момента since или раньше
+     * (TASK-32): FINISHED, активных нет. Для каждой в той же транзакции вызывается
+     * command; его ошибка откатывает всё — следующая проверка повторит. Закрытие и
+     * join одной битвы — по одному UPDATE под блокировкой строки: проходит что-то одно.
      */
-    claimHumanless(since: Date): Promise<BattleId[]>;
-
-    /** Команду отправить не удалось: снять отметку, следующая проверка повторит. */
-    releaseHumanlessClaim(battleId: BattleId): Promise<void>;
+    closeHumanless(since: Date, command: BattleCloseCommand): Promise<BattleId[]>;
 }
 
 export default BattleRepository;

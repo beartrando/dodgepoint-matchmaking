@@ -12,7 +12,6 @@ export type BattleEntityProps = {
     botIds?: ProfileId[];
     humansSeen?: boolean;
     humanlessSince?: Date | null;
-    botsLeaveRequestedAt?: Date | null;
     status?: BattleStatus;
     noBots?: boolean;
     training?: boolean;
@@ -32,8 +31,6 @@ export class BattleEntity {
         readonly humansSeen: boolean,
         /** С какого момента в битве только боты; null — люди есть или ещё не появлялись. */
         readonly humanlessSince: Date | null,
-        /** Когда ботам отправлена команда выйти; null — не отправлялась. */
-        readonly botsLeaveRequestedAt: Date | null,
         public status: BattleStatus,
         readonly createdAt: Date,
         readonly updatedAt: Date,
@@ -54,7 +51,6 @@ export class BattleEntity {
             props.botIds ?? [],
             props.humansSeen ?? false,
             props.humanlessSince ?? null,
-            props.botsLeaveRequestedAt ?? null,
             props.status ?? new BattleStatus(BattleStatusEnum.Created),
             props.createdAt ?? now,
             props.updatedAt ?? now,

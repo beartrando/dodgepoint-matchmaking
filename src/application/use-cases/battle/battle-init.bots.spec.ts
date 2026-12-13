@@ -84,8 +84,6 @@ describe("BattleInitUseCase: боты места не уступают, кноп
     let enqueue: jest.Mock;
     let useCase: BattleInitUseCase;
 
-    const leaveRequests = () => enqueue.mock.calls.filter(([topic]) => topic === "bot.leave-request");
-
     beforeEach(() => {
         repository = new InMemoryBattleRepository(SIZE, 2);
         enqueue = jest.fn();
@@ -107,7 +105,7 @@ describe("BattleInitUseCase: боты места не уступают, кноп
             await useCase.execute(new ProfileId(`guest-${i}`), battle.id); // 19 участников
         }
 
-        expect(leaveRequests()).toEqual([]);
+        expect((await repository.findById(battle.id))!.activePlayerIds).toHaveLength(SIZE - 1);
     });
 
     it("«без ботов»: своя новая битва, сразу в engine, ботов не зовут", async () => {

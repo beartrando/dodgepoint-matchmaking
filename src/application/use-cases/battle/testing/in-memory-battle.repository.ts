@@ -1,4 +1,4 @@
-import BattleRepository, {BattleJoinResult} from "../../../../domain/battle/battle.repository";
+import BattleRepository, {BattleCloseCommand, BattleJoinResult} from "../../../../domain/battle/battle.repository";
 import BattleEntity from "../../../../domain/battle/battle.entity";
 import BattleStatusEnum from "../../../../domain/battle/enums/battle-status.enum";
 import BattleStatus from "../../../../domain/battle/value-objects/battle-status.vo";
@@ -17,7 +17,6 @@ export type Row = {
     seq: number;
     humansSeen: boolean;
     humanlessSince: Date | null;
-    botsLeaveRequestedAt: Date | null;
     /** Явно вышедшие (TASK-19). */
     left?: string[];
     /** Битва «без ботов» (TASK-21). */
@@ -185,25 +184,30 @@ export class InMemoryBattleRepository implements BattleRepository {
         return [];
     }
 
-    async claimHumanless(since: Date): Promise<BattleId[]> {
-        const claimed = this.battles().filter(r =>
+    /** Как в Postgres: ошибка command откатывает закрытие всех битв проверки. */
+    async closeHumanless(since: Date, command: BattleCloseCommand): Promise<BattleId[]> {
+        const due = this.battles().filter(r =>
             r.status === BattleStatusEnum.Matched
             && r.humanlessSince !== null
-            && r.humanlessSince.getTime() <= since.getTime()
-            && r.botsLeaveRequestedAt === null,
+            && r.humanlessSince.getTime() <= since.getTime(),
         );
+        const before = due.map(r => ({...r, active: [...r.active]}));
 
-        claimed.forEach(r => r.botsLeaveRequestedAt = this.now());
+        due.forEach(r => {
+            r.status = BattleStatusEnum.Finished;
+            r.active = [];
+        });
 
-        return claimed.map(r => new BattleId(r.id));
-    }
-
-    async releaseHumanlessClaim(battleId: BattleId): Promise<void> {
-        const row = this.rows.get(battleId.value);
-
-        if (row) {
-            row.botsLeaveRequestedAt = null;
+        try {
+            for (const row of due) {
+                await command(new BattleId(row.id), undefined);
+            }
+        } catch (err) {
+            before.forEach(saved => this.rows.set(saved.id, saved));
+            throw err;
         }
+
+        return due.map(r => new BattleId(r.id));
     }
 
     private track(row: Row): void {
@@ -233,7 +237,6 @@ export class InMemoryBattleRepository implements BattleRepository {
             seq: this.seq++,
             humansSeen: battle.humansSeen,
             humanlessSince: battle.humanlessSince,
-            botsLeaveRequestedAt: battle.botsLeaveRequestedAt,
             noBots: battle.noBots,
             training: battle.training,
         };
@@ -251,7 +254,6 @@ export class InMemoryBattleRepository implements BattleRepository {
             botIds: row.bots.map(id => new ProfileId(id)),
             humansSeen: row.humansSeen,
             humanlessSince: row.humanlessSince,
-            botsLeaveRequestedAt: row.botsLeaveRequestedAt,
             status: new BattleStatus(row.status),
             noBots: row.noBots ?? false,
             training: row.training ?? false,

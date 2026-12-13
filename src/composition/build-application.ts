@@ -17,7 +17,7 @@ import domainBattleConfig from "../domain/battle/config/config";
 import BattleInitUseCase from "../application/use-cases/battle/battle-init";
 import BattleLeaveUseCase from "../application/use-cases/battle/battle-leave";
 import BattleExpireQueueUseCase from "../application/use-cases/battle/battle-expire-queue";
-import BattleHumanlessLeaveUseCase from "../application/use-cases/battle/battle-humanless-leave";
+import BattleCloseHumanlessUseCase from "../application/use-cases/battle/battle-close-humanless";
 import QueueSweeper from "../infrastructure/queue/queue-sweeper";
 import MatchmakingHandler from "../infrastructure/grpc/handlers/matchmaking.handler";
 import BattleUpdatedUseCase from "../application/use-cases/battle/battle-updated";
@@ -75,11 +75,11 @@ function buildApplication() {
     const queueSweeper = new QueueSweeper(
         new BattleExpireQueueUseCase(battleRepository, domainBattleConfig.queueTtl),
         domainBattleConfig.queueSweepInterval,
-        new BattleHumanlessLeaveUseCase(
+        new BattleCloseHumanlessUseCase(
             battleRepository,
             jobService,
-            messageProducersConfig.botLeaveRequest,
-            domainBattleConfig.humanlessLeaveDelay,
+            messageProducersConfig.battleClose,
+            domainBattleConfig.emptyBattleTimeout,
         ),
     );
 

@@ -15,10 +15,10 @@ if (queueTtl <= 0 || queueSweepInterval <= 0) {
     throw new Error("MATCHMAKING_QUEUE_TTL and MATCHMAKING_QUEUE_SWEEP_INTERVAL must be positive");
 }
 
-const humanlessLeaveDelay = intEnv("MATCHMAKING_HUMANLESS_LEAVE_DELAY", 60);
+const emptyBattleTimeout = intEnv("MATCHMAKING_EMPTY_BATTLE_TIMEOUT", 300);
 
-if (humanlessLeaveDelay <= 0) {
-    throw new Error("MATCHMAKING_HUMANLESS_LEAVE_DELAY must be positive");
+if (emptyBattleTimeout <= 0) {
+    throw new Error("MATCHMAKING_EMPTY_BATTLE_TIMEOUT must be positive");
 }
 
 const battleSize = intEnv("MATCHMAKING_BATTLE_SIZE", 20);
@@ -55,11 +55,11 @@ export const domainBattleConfig = {
     /** Как часто, с, проверять очередь на брошенные битвы. */
     queueSweepInterval,
     /**
-     * Сколько секунд подряд в идущей битве должны быть только боты (люди в ней были),
-     * чтобы ботам ушла команда выйти (Kafka bot.leave-request). Проверяется с периодом
-     * queueSweepInterval. Боты уходят, участников 0 — engine завершает битву.
+     * Сколько секунд подряд в идущей битве может не быть людей (люди в ней были),
+     * прежде чем matchmaking её завершит (TASK-32): FINISHED и команда engine
+     * matchmaking.battle-close. Проверяется с периодом queueSweepInterval.
      */
-    humanlessLeaveDelay,
+    emptyBattleTimeout,
     /**
      * Сколько ботов в каждой битве: при создании битвы человеком matchmaking шлёт
      * столько запросов bot.connecting-request ({battleId, slot}), бот-сервис сажает

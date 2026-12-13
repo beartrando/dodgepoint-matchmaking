@@ -1,10 +1,10 @@
 import logger from "@shared/logger";
 import BattleExpireQueueUseCase from "../../application/use-cases/battle/battle-expire-queue";
-import BattleHumanlessLeaveUseCase from "../../application/use-cases/battle/battle-humanless-leave";
+import BattleCloseHumanlessUseCase from "../../application/use-cases/battle/battle-close-humanless";
 
 /**
  * Периодическая проверка битв: очистка очереди от брошенных набирающихся битв
- * и команда ботам выйти из битв без людей. Запуски не перекрываются.
+ * и завершение битв без людей (TASK-32). Запуски не перекрываются.
  */
 export class QueueSweeper {
     private timer: NodeJS.Timeout | null = null;
@@ -14,7 +14,7 @@ export class QueueSweeper {
         private readonly expireUseCase: BattleExpireQueueUseCase,
         /** Интервал, с. */
         private readonly interval: number,
-        private readonly humanlessLeaveUseCase: BattleHumanlessLeaveUseCase,
+        private readonly closeHumanlessUseCase: BattleCloseHumanlessUseCase,
     ) {
     }
 
@@ -51,10 +51,10 @@ export class QueueSweeper {
         }
 
         try {
-            const humanless = await this.humanlessLeaveUseCase.execute();
+            const closed = await this.closeHumanlessUseCase.execute();
 
-            if (humanless.length) {
-                logger.info({battleIds: humanless.map(id => id.value)}, "🤖 Bots asked to leave humanless battles");
+            if (closed.length) {
+                logger.info({battleIds: closed.map(id => id.value)}, "🏁 Humanless battles closed");
             }
         } catch (err) {
             logger.error({err}, "humanless sweep failed");

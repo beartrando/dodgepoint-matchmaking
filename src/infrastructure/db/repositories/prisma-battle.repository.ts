@@ -1,6 +1,6 @@
 import {BattleStatus, PrismaClient} from "@prisma/client";
 
-import BattleRepository, {BattleJoinResult, BattleLeaveResult} from "../../../domain/battle/battle.repository";
+import BattleRepository, {BattleCloseCommand, BattleJoinResult, BattleLeaveResult} from "../../../domain/battle/battle.repository";
 import BattleEntity from "../../../domain/battle/battle.entity";
 import BattleDbMapper from "../mappers/battle.mapper";
 import BattleStatusMapper from "../mappers/battle/status.mapper";
@@ -299,23 +299,24 @@ export class PrismaBattleRepository implements BattleRepository {
         return rows.map(row => new BattleId(row.id));
     }
 
-    async claimHumanless(since: Date): Promise<BattleId[]> {
-        const rows = await this.prisma.$queryRaw<Array<{ id: string }>>`
-            UPDATE "battles"
-            SET "bots_leave_requested_at" = now()
-            WHERE "status" = ${BattleStatus.Matched}::"BattleStatus"
-              AND "humanless_since" <= ${since}
-              AND "bots_leave_requested_at" IS NULL
-            RETURNING "id"
-        `;
+    async closeHumanless(since: Date, command: BattleCloseCommand): Promise<BattleId[]> {
+        return this.prisma.$transaction(async tx => {
+            const rows = await tx.$queryRaw<Array<{ id: string }>>`
+                UPDATE "battles"
+                SET "status" = ${BattleStatus.Finished}::"BattleStatus",
+                    "active_player_ids" = '{}',
+                    "updated_at" = now()
+                WHERE "status" = ${BattleStatus.Matched}::"BattleStatus"
+                  AND "humanless_since" <= ${since}
+                RETURNING "id"
+            `;
+            const closed = rows.map(row => new BattleId(row.id));
 
-        return rows.map(row => new BattleId(row.id));
-    }
+            for (const battleId of closed) {
+                await command(battleId, tx);
+            }
 
-    async releaseHumanlessClaim(battleId: BattleId): Promise<void> {
-        await this.prisma.battle.updateMany({
-            where: {id: battleId.value},
-            data: {botsLeaveRequestedAt: null},
+            return closed;
         });
     }
 }
