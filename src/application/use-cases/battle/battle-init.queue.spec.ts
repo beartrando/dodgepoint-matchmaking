@@ -134,6 +134,22 @@ describe("BattleInitUseCase: добор в битву размером 20", () =
         expect(repository.rows.get(a.id.value)!.players).toEqual([player(1).value, player(2).value]);
     });
 
+    it("TASK-41: публикация matched не удалась — init отвечает ошибкой, а не битвой; повторный init публикует заново", async () => {
+        const first = await useCase.execute(player(1));
+        enqueue.mockRejectedValueOnce(new Error("publish failed"));
+
+        // Второй игрок формирует битву, но сообщение в engine не записалось: успеха клиент не получает.
+        await expect(useCase.execute(player(2))).rejects.toThrow("publish failed");
+        expect(repository.rows.get(first.id.value)!.status).toBe(BattleStatusEnum.Matched);
+
+        // Клиент повторяет init (с id или без) — matchmaking видит его в битве и отправляет приём заново.
+        const again = await useCase.execute(player(2), first.id);
+
+        expect(again.id.value).toBe(first.id.value);
+        expect(joinedPerMessage().at(-1)).toEqual([player(2).value]);
+        expect(enqueue).toHaveBeenLastCalledWith("matchmaking.matched", expect.anything());
+    });
+
     it("вышедший освобождает место: в полную битву снова входит новый игрок", async () => {
         for (const profileId of players(20)) {
             await useCase.execute(profileId);
