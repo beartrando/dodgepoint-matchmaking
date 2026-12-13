@@ -78,13 +78,18 @@ describe("BattleLeaveUseCase: явный выход (TASK-19)", () => {
         expect((await repository.findById(battle.id))!.activePlayerIds.map(id => id.value)).toEqual(["c"]);
     });
 
-    it("Init без battleId после выхода — не в ту же битву", async () => {
-        const first = await init.execute(A);
-        await leave.execute(A, first.id);
+    it("«Играть» после выхода может вернуть в ту же идущую битву, отметка выхода снимается (TASK-33)", async () => {
+        const battle = await init.execute(A);
+        await init.execute(B);
+        await leave.execute(A, battle.id);
+        enqueue.mockClear();
 
         const next = await init.execute(A);
 
-        expect(next.id.value).not.toBe(first.id.value);
+        expect(next.id.value).toBe(battle.id.value);
+        expect(next.activePlayerIds.map(id => id.value)).toEqual(["b", "a"]);
+        expect(matched()).toEqual([expect.objectContaining({joinedPlayerIds: ["a"], leftPlayerIds: []})]);
+        expect(repository.rows.get(battle.id.value)!.left ?? []).toEqual([]);
     });
 
     it("rejoin возвращает вышедшего игрока в битву, после чего выход снова работает", async () => {

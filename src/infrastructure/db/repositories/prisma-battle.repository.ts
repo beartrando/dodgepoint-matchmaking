@@ -82,7 +82,10 @@ export class PrismaBattleRepository implements BattleRepository {
         });
     }
 
-    /** Самая старая неполная битва в очереди, где игрок ещё не был. */
+    /**
+     * Самая старая неполная битва в очереди, где игрок сейчас не активен (TASK-33):
+     * прошлая битва (выбыл, вышел сам) тоже подходит.
+     */
     private async incompleteIdForProfile(
         client: Pick<PrismaClient, "$queryRaw">,
         profileId: ProfileId,
@@ -92,7 +95,7 @@ export class PrismaBattleRepository implements BattleRepository {
             FROM "battles"
             WHERE "status" IN (${BattleStatus.Created}::"BattleStatus", ${BattleStatus.Matched}::"BattleStatus")
               AND cardinality("active_player_ids") < ${this.battleSize}
-              AND NOT (${profileId.value} = ANY("player_ids"))
+              AND NOT (${profileId.value} = ANY("active_player_ids"))
               AND NOT "training"
             ORDER BY "created_at" ASC
             LIMIT 1

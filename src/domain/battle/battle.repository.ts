@@ -29,7 +29,10 @@ export interface BattleRepository {
     /** Битва (CREATED или MATCHED), в которой игрок сейчас активен. */
     findActiveByProfileId(profileId: ProfileId): Promise<BattleEntity | null>;
 
-    /** Самая старая неполная битва (CREATED или MATCHED), в которую игрок ещё не входил. */
+    /**
+     * Самая старая неполная битва (CREATED или MATCHED), где игрок сейчас не активен;
+     * участвовал ли он в ней раньше — неважно (TASK-33).
+     */
     findIncompleteForProfile(profileId: ProfileId): Promise<BattleEntity | null>;
 
     /**

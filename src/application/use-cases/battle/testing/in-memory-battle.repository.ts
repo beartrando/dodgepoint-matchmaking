@@ -223,7 +223,7 @@ export class InMemoryBattleRepository implements BattleRepository {
 
     private incomplete(profileId: ProfileId): Row | undefined {
         return this.battles()
-            .filter(r => this.isOpen(r) && !r.training && r.active.length < this.size && !r.players.includes(profileId.value))
+            .filter(r => this.isOpen(r) && !r.training && r.active.length < this.size && !r.active.includes(profileId.value))
             .sort((a, b) => a.seq - b.seq)[0];
     }
 

@@ -116,6 +116,24 @@ describe("BattleInitUseCase: добор в битву размером 20", () =
         expect(repository.rows.get(a.id.value)!.players).toEqual([player(1).value, player(2).value]);
     });
 
+    it("«Играть» без battleId возвращает выбывшего в его прошлую неполную битву (TASK-33)", async () => {
+        const [a] = await Promise.all([useCase.execute(player(1)), useCase.execute(player(2))]);
+
+        await new BattleUpdatedUseCase(repository).execute({
+            battleId: a.id,
+            status: BattleStatusEnum.Started,
+            departedIds: [player(2)],
+        });
+        enqueue.mockClear();
+
+        const back = await useCase.execute(player(2));
+
+        expect(back.id.value).toBe(a.id.value);
+        expect(repository.battles()).toHaveLength(1);
+        expect(joinedPerMessage()).toEqual([[player(2).value]]);
+        expect(repository.rows.get(a.id.value)!.players).toEqual([player(1).value, player(2).value]);
+    });
+
     it("вышедший освобождает место: в полную битву снова входит новый игрок", async () => {
         for (const profileId of players(20)) {
             await useCase.execute(profileId);
@@ -136,24 +154,6 @@ describe("BattleInitUseCase: добор в битву размером 20", () =
         expect(battle.active).toHaveLength(20);
         expect(battle.active).toContain(player(21).value);
         expect(repository.battles()).toHaveLength(1);
-    });
-
-    it("вышедший не возвращается в свою битву автоматически — ему создаётся новая", async () => {
-        for (const profileId of players(3)) {
-            await useCase.execute(profileId);
-        }
-
-        const battle = repository.battles()[0];
-
-        await new BattleUpdatedUseCase(repository).execute({
-            battleId: new BattleId(battle.id),
-            status: BattleStatusEnum.Started,
-            departedIds: [player(2)],
-        });
-
-        const again = await useCase.execute(player(2));
-
-        expect(again.id.value).not.toBe(battle.id);
     });
 
     describe("боты (type = Bot)", () => {

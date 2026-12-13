@@ -30,7 +30,9 @@ const MAX_ROUNDS = 10;
  *     (TASK-19) возвращается только с rejoin: без него Init — NOT_FOUND, чтобы
  *     запоздавший heartbeat после выхода не вернул игрока в очередь.
  *  2. Если игрок уже активен в битве — она и возвращается.
- *  3. Иначе — вход в самую старую неполную битву, где игрок ещё не был.
+ *  3. Иначе — вход в самую старую неполную битву, участвовал ли в ней игрок раньше
+ *     или нет (TASK-33): «Играть» — новое намерение, поэтому вход с rejoin и отметка
+ *     выхода не мешает.
  *  4. Если таких нет — создаётся новая битва. Создание сериализовано
  *     (createIfNoIncomplete): если параллельный Init уже создал битву, игрок входит в неё.
  *     Если войти так и не удалось (JOIN_ATTEMPTS неудачных входов или MAX_ROUNDS раундов),
@@ -124,7 +126,7 @@ export class BattleInitUseCase {
             const candidate = await this.battleRepository.findIncompleteForProfile(profileId);
 
             if (candidate) {
-                const battle = await this.join(profileId, candidate.id, type);
+                const battle = await this.join(profileId, candidate.id, type, true);
 
                 if (battle) {
                     return battle;
