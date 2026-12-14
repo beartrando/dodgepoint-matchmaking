@@ -48,7 +48,10 @@ function buildApplication() {
     );
 
     // События engine: освобождение мест и завершение битв
-    const battleUpdatedUseCase = new BattleUpdatedUseCase(battleRepository);
+    const battleUpdatedUseCase = new BattleUpdatedUseCase(battleRepository, {
+        jobService,
+        topic: messageProducersConfig.battleClose,
+    });
     const battleUpdatedConsumer = new BattleUpdatedConsumer(battleUpdatedUseCase);
     const battleTerminatedConsumer = new BattleTerminatedConsumer(battleUpdatedUseCase);
 
