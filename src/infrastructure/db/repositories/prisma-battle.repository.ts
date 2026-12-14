@@ -24,6 +24,8 @@ export class PrismaBattleRepository implements BattleRepository {
         private readonly battleSize: number,
         /** Сколько участников нужно для старта (domainBattleConfig.battleStartSize). */
         private readonly battleStartSize: number,
+        /** Сколько секунд после входа игнорировать его «ушёл» из battle_updated (TASK-43). */
+        private readonly departedGrace: number = 0,
     ) {
     }
 
@@ -128,6 +130,7 @@ export class PrismaBattleRepository implements BattleRepository {
                 END,
                 "active_player_ids" = array_append(b."active_player_ids", ${profileId.value}),
                 "left_player_ids" = array_remove(b."left_player_ids", ${profileId.value}),
+                "joined_at" = b."joined_at" || jsonb_build_object(${profileId.value}::text, now()),
                 "bot_ids" = CASE
                     WHEN ${bot}::boolean AND NOT (${profileId.value} = ANY(b."bot_ids"))
                         THEN array_append(b."bot_ids", ${profileId.value})
@@ -172,7 +175,11 @@ export class PrismaBattleRepository implements BattleRepository {
         };
     }
 
-    /** Отсчёт «только боты» — как trackHumanless, по составу после ухода. */
+    /**
+     * Отсчёт «только боты» — как trackHumanless, по составу после ухода. Игрок, вошедший
+     * меньше departedGrace секунд назад, не убирается (TASK-43): снимок engine мог быть
+     * снят до его возвращения.
+     */
     async removeActive(battleId: BattleId, profileIds: ProfileId[]): Promise<void> {
         if (!profileIds.length) {
             return;
@@ -185,7 +192,9 @@ export class PrismaBattleRepository implements BattleRepository {
                 SELECT "id", ARRAY(
                     SELECT unnest("active_player_ids")
                     EXCEPT
-                    SELECT unnest(${departed}::text[])
+                    SELECT d FROM unnest(${departed}::text[]) AS d
+                    WHERE COALESCE(("joined_at" ->> d)::timestamptz, '-infinity'::timestamptz)
+                          <= now() - ${this.departedGrace}::int * interval '1 second'
                 ) AS "active"
                 FROM "battles"
                 WHERE "id" = ${battleId.value}
@@ -313,6 +322,8 @@ export class PrismaBattleRepository implements BattleRepository {
                     "updated_at" = now()
                 WHERE "status" = ${BattleStatus.Matched}::"BattleStatus"
                   AND "humanless_since" <= ${since}
+                  -- TASK-43: устаревшая отметка не закрывает битву с активным человеком
+                  AND "active_player_ids" <@ "bot_ids"
                 RETURNING "id"
             `;
             const closed = rows.map(row => new BattleId(row.id));

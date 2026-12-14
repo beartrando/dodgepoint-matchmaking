@@ -6,10 +6,13 @@ import BattleStatusMapper from "./battle/status.mapper";
 import ProfileId from "../../../domain/profile/value-objects/profile-id.vo";
 import BattleId from "../../../domain/battle/value-objects/battle-id.vo";
 
-/** left_player_ids меняют только join и leave (TASK-19): save его не перезаписывает. */
+/**
+ * left_player_ids меняют только join и leave (TASK-19), joined_at — только join (TASK-43):
+ * save их не перезаписывает.
+ */
 type BattleSaveData = Omit<
     Battle,
-    "createdAt" | "updatedAt" | "leftPlayerIds"
+    "createdAt" | "updatedAt" | "leftPlayerIds" | "joinedAt"
 >;
 
 export class BattleDbMapper {

@@ -31,6 +31,9 @@ model Battle {
   botIds          String[]     @default([]) @map("bot_ids")
   /// Явно вышедшие (TASK-19): без rejoin Init с battleId их в битву не возвращает.
   leftPlayerIds   String[]     @default([]) @map("left_player_ids")
+  /// Когда игрок последний раз вошёл: {profileId: время} (TASK-43). Запоздавший
+  /// battle_updated, где он ушедший, в первые departedGrace секунд после входа игнорируется.
+  joinedAt        Json         @default("{}") @map("joined_at")
   /// Битва «без ботов» (TASK-21): ботов не зовут, бот в неё не входит.
   noBots          Boolean      @default(false) @map("no_bots")
   /// Тренировка (TASK-2): личная битва игрока с ботами, подбор её не видит.

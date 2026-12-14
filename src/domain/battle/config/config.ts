@@ -21,6 +21,12 @@ if (emptyBattleTimeout <= 0) {
     throw new Error("MATCHMAKING_EMPTY_BATTLE_TIMEOUT must be positive");
 }
 
+const departedGrace = intEnv("MATCHMAKING_DEPARTED_GRACE", 10);
+
+if (departedGrace < 0) {
+    throw new Error("MATCHMAKING_DEPARTED_GRACE must not be negative");
+}
+
 const battleSize = intEnv("MATCHMAKING_BATTLE_SIZE", 20);
 const battleStartSize = intEnv("MATCHMAKING_BATTLE_START_SIZE", 2);
 
@@ -60,6 +66,12 @@ export const domainBattleConfig = {
      * matchmaking.battle-close. Проверяется с периодом queueSweepInterval.
      */
     emptyBattleTimeout,
+    /**
+     * Сколько секунд после входа игрока matchmaking не верит battle_updated, где он
+     * ушедший (TASK-43): такой снимок мог быть снят до его возвращения. Если игрок и правда
+     * ушёл, следующий battle_updated (событие или heartbeat) уберёт его как обычно.
+     */
+    departedGrace,
     /**
      * Сколько ботов в каждой битве: при создании битвы человеком matchmaking шлёт
      * столько запросов bot.connecting-request ({battleId, slot}), бот-сервис сажает

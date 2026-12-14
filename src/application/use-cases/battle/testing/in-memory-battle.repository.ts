@@ -19,6 +19,8 @@ export type Row = {
     humanlessSince: Date | null;
     /** Явно вышедшие (TASK-19). */
     left?: string[];
+    /** Последний вход игрока (TASK-43). */
+    joinedAt?: Record<string, Date>;
     /** Битва «без ботов» (TASK-21). */
     noBots?: boolean;
     /** Тренировка (TASK-2). */
@@ -42,6 +44,8 @@ export class InMemoryBattleRepository implements BattleRepository {
         private readonly startSize: number,
         /** Часы для отсчёта «только боты». */
         private readonly now: () => Date = () => new Date(),
+        /** Сколько секунд после входа игнорировать его «ушёл» (TASK-43). */
+        private readonly departedGrace: number = 0,
     ) {
     }
 
@@ -109,6 +113,7 @@ export class InMemoryBattleRepository implements BattleRepository {
         }
 
         row.left = (row.left ?? []).filter(id => id !== profileId.value);
+        row.joinedAt = {...row.joinedAt, [profileId.value]: this.now()};
 
         const previousStatus = row.status;
         const rejoined = row.players.includes(profileId.value);
@@ -133,7 +138,9 @@ export class InMemoryBattleRepository implements BattleRepository {
 
     async removeActive(battleId: BattleId, profileIds: ProfileId[]): Promise<void> {
         const row = this.rows.get(battleId.value)!;
-        const departed = profileIds.map(id => id.value);
+        const graceFrom = this.now().getTime() - this.departedGrace * 1000;
+        const departed = profileIds.map(id => id.value)
+            .filter(id => (row.joinedAt?.[id]?.getTime() ?? -Infinity) <= graceFrom);
 
         if (!row.active.some(id => departed.includes(id))) {
             return;
@@ -189,7 +196,8 @@ export class InMemoryBattleRepository implements BattleRepository {
         const due = this.battles().filter(r =>
             r.status === BattleStatusEnum.Matched
             && r.humanlessSince !== null
-            && r.humanlessSince.getTime() <= since.getTime(),
+            && r.humanlessSince.getTime() <= since.getTime()
+            && r.active.every(id => r.bots.includes(id)),
         );
         const before = due.map(r => ({...r, active: [...r.active]}));
 

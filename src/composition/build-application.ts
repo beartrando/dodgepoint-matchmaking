@@ -36,6 +36,7 @@ function buildApplication() {
         dbService.client,
         domainBattleConfig.battleSize,
         domainBattleConfig.battleStartSize,
+        domainBattleConfig.departedGrace,
     );
 
     const battleInitUseCase = new BattleInitUseCase(
