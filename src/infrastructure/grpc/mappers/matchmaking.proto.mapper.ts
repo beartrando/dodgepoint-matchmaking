@@ -3,6 +3,7 @@ import * as matchmakingProto from "../../../contracts/proto/matchmaking";
 import BattleEntity from "../../../domain/battle/battle.entity";
 import ProfileId from "../../../domain/profile/value-objects/profile-id.vo";
 import BattleStatusProtoMapper from "./battle/battle-status.proto.mapper";
+import GameProtoMapper from "./game.proto.mapper";
 
 export class MatchmakingProtoMapper {
     /** Свойства битвы в том виде, в каком их знает matchmaking. Карту задаёт engine. */
@@ -27,6 +28,7 @@ export class MatchmakingProtoMapper {
             joinedPlayerIds: joined.map(id => id.value),
             leftPlayerIds: left.map(id => id.value),
             training: battle.training,
+            game: GameProtoMapper.toProto(battle.game),
         });
     }
 }

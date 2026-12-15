@@ -3,6 +3,7 @@ import BattleId from "./value-objects/battle-id.vo";
 import ProfileId from "../profile/value-objects/profile-id.vo";
 import BattleStatusEnum from "./enums/battle-status.enum";
 import ParticipantTypeEnum from "./enums/participant-type.enum";
+import GameEnum from "./enums/game.enum";
 
 /** Результат присоединения: битва после входа и её статус до входа. */
 export type BattleJoinResult = {
@@ -27,14 +28,15 @@ export interface BattleRepository {
     save(battle: BattleEntity): Promise<BattleEntity>;
 
     /** Битва (CREATED или MATCHED), в которой игрок сейчас активен. */
-    findActiveByProfileId(profileId: ProfileId): Promise<BattleEntity | null>;
+    /** game — только битвы этой игры (TASK-60); null — любой. */
+    findActiveByProfileId(profileId: ProfileId, game?: GameEnum | null): Promise<BattleEntity | null>;
 
     /**
      * Самая старая неполная битва (CREATED или MATCHED), где игрок сейчас не активен;
      * участвовал ли он в ней раньше — неважно (TASK-33). noBotsOnly — только битвы
      * «без ботов» (TASK-39); иначе подходят любые, в том числе «без ботов».
      */
-    findIncompleteForProfile(profileId: ProfileId, noBotsOnly?: boolean): Promise<BattleEntity | null>;
+    findIncompleteForProfile(profileId: ProfileId, noBotsOnly?: boolean, game?: GameEnum | null): Promise<BattleEntity | null>;
 
     /**
      * Создать битву, только если для игрока нет неполной битвы (для битвы «без ботов» —

@@ -10,6 +10,7 @@ import ProfileId from "../../../domain/profile/value-objects/profile-id.vo";
 import * as emptyProto from "../../../contracts/proto/common/empty";
 import BattleLeaveUseCase from "../../../application/use-cases/battle/battle-leave";
 import ParticipantTypeProtoMapper from "../mappers/battle/participant-type.proto.mapper";
+import GameProtoMapper from "../mappers/game.proto.mapper";
 
 
 export class MatchmakingHandler {
@@ -43,7 +44,7 @@ export class MatchmakingHandler {
     ) {
 
         try {
-            const {profileId, battleId, type, rejoin, noBots, training} = call.request;
+            const {profileId, battleId, type, rejoin, noBots, training, game} = call.request;
 
             const battle = await this.initUseCase.execute(
                 new ProfileId(profileId),
@@ -52,6 +53,7 @@ export class MatchmakingHandler {
                 rejoin === true,
                 noBots === true,
                 training === true,
+                GameProtoMapper.toDomain(game),
             );
 
             const result = battleProto.BattlePropertiesResponse.create({

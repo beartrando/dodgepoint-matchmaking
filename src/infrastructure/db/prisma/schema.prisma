@@ -9,6 +9,12 @@ datasource db {
   directUrl = env("DATABASE_DIRECT_URL")
 }
 
+/// Игра клиента (TASK-60): битвы разных игр не смешиваются.
+enum Game {
+  Dodgepoint
+  SpinSword
+}
+
 enum BattleStatus {
   Created
   Matched
@@ -38,6 +44,8 @@ model Battle {
   noBots          Boolean      @default(false) @map("no_bots")
   /// Тренировка (TASK-2): личная битва игрока с ботами, подбор её не видит.
   training        Boolean      @default(false)
+  /// Игра клиента (TASK-60): подбор не смешивает битвы разных игр.
+  game            Game         @default(Dodgepoint)
   // В битве уже были люди (кто-то не из bot_ids входил в неё).
   humansSeen      Boolean      @default(false) @map("humans_seen")
   // С какого момента в битве только боты (люди были и все ушли); null — люди есть.

@@ -7,6 +7,7 @@ import BattleId from "../../../../domain/battle/value-objects/battle-id.vo";
 import ProfileId from "../../../../domain/profile/value-objects/profile-id.vo";
 import ParticipantTypeEnum from "../../../../domain/battle/enums/participant-type.enum";
 import {trackHumanless} from "../../../../domain/battle/services/humanless";
+import GameEnum from "../../../../domain/battle/enums/game.enum";
 
 export type Row = {
     id: string;
@@ -25,6 +26,8 @@ export type Row = {
     noBots?: boolean;
     /** Тренировка (TASK-2). */
     training?: boolean;
+    /** Игра (TASK-60). */
+    game?: GameEnum;
 };
 
 /** Отдать управление: между шагами репозитория вклиниваются параллельные Init. */
@@ -66,16 +69,16 @@ export class InMemoryBattleRepository implements BattleRepository {
         return this.toEntity(this.insert(battle));
     }
 
-    async findActiveByProfileId(profileId: ProfileId): Promise<BattleEntity | null> {
+    async findActiveByProfileId(profileId: ProfileId, game: GameEnum | null = null): Promise<BattleEntity | null> {
         await yieldTurn();
-        const row = this.battles().find(r => this.isOpen(r) && r.active.includes(profileId.value));
+        const row = this.battles().find(r => this.isOpen(r) && r.active.includes(profileId.value) && this.ofGame(r, game));
 
         return row ? this.toEntity(row) : null;
     }
 
-    async findIncompleteForProfile(profileId: ProfileId, noBotsOnly: boolean = false): Promise<BattleEntity | null> {
+    async findIncompleteForProfile(profileId: ProfileId, noBotsOnly: boolean = false, game: GameEnum | null = null): Promise<BattleEntity | null> {
         await yieldTurn();
-        const row = this.incomplete(profileId, noBotsOnly);
+        const row = this.incomplete(profileId, noBotsOnly, game);
 
         return row ? this.toEntity(row) : null;
     }
@@ -84,7 +87,7 @@ export class InMemoryBattleRepository implements BattleRepository {
         const run = this.createLock.then(async () => {
             await yieldTurn();
 
-            return this.incomplete(profileId, battle.noBots) ? null : this.toEntity(this.insert(battle));
+            return this.incomplete(profileId, battle.noBots, battle.game) ? null : this.toEntity(this.insert(battle));
         });
 
         this.createLock = run.catch(() => undefined);
@@ -229,10 +232,15 @@ export class InMemoryBattleRepository implements BattleRepository {
         return row.status === BattleStatusEnum.Created || row.status === BattleStatusEnum.Matched;
     }
 
-    private incomplete(profileId: ProfileId, noBotsOnly: boolean = false): Row | undefined {
+    private ofGame(row: Row, game: GameEnum | null): boolean {
+        return game === null || (row.game ?? GameEnum.Dodgepoint) === game;
+    }
+
+    private incomplete(profileId: ProfileId, noBotsOnly: boolean = false, game: GameEnum | null = null): Row | undefined {
         return this.battles()
             .filter(r => this.isOpen(r) && !r.training && r.active.length < this.size && !r.active.includes(profileId.value))
             .filter(r => !noBotsOnly || r.noBots)
+            .filter(r => this.ofGame(r, game))
             .sort((a, b) => a.seq - b.seq)[0];
     }
 
@@ -248,6 +256,7 @@ export class InMemoryBattleRepository implements BattleRepository {
             humanlessSince: battle.humanlessSince,
             noBots: battle.noBots,
             training: battle.training,
+            game: battle.game,
         };
 
         this.rows.set(row.id, row);
@@ -266,6 +275,7 @@ export class InMemoryBattleRepository implements BattleRepository {
             status: new BattleStatus(row.status),
             noBots: row.noBots ?? false,
             training: row.training ?? false,
+            game: row.game ?? GameEnum.Dodgepoint,
         });
     }
 }

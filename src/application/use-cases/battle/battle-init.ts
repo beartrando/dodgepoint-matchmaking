@@ -8,6 +8,7 @@ import BattleStatus from "../../../domain/battle/value-objects/battle-status.vo"
 import ProfileId from "../../../domain/profile/value-objects/profile-id.vo";
 import BattleId from "../../../domain/battle/value-objects/battle-id.vo";
 import ParticipantTypeEnum from "../../../domain/battle/enums/participant-type.enum";
+import GameEnum from "../../../domain/battle/enums/game.enum";
 import type {BattleFlowObserver} from "../../../infrastructure/telemetry/battle-flow.metrics";
 
 /** Сообщение bot.connecting-request: посадить бота slot из пула бот-сервиса в битву. */
@@ -54,6 +55,10 @@ const MAX_ROUNDS = 10;
  * Тренировка (training, TASK-2): всегда новая личная битва, сразу уходит в engine, в неё
  * зовут ботов (в engine они не стреляют). Подбор её не видит, другой человек в неё не входит.
  *
+ * Игра (game, TASK-60): человек находит и создаёт только битвы своей игры; активная битва
+ * другой игры не возвращается (её участник выйдет по таймауту engine). Бот входит по battleId
+ * и игру не выбирает.
+ *
  * Повторный Init игрока, ждущего в набирающейся битве, — heartbeat очереди
  * (клиент опрашивает initBattle раз в секунду).
  *
@@ -87,7 +92,11 @@ export class BattleInitUseCase {
         rejoin: boolean = false,
         noBots: boolean = false,
         training: boolean = false,
+        game: GameEnum = GameEnum.Dodgepoint,
     ): Promise<BattleEntity> {
+        const bot = type === ParticipantTypeEnum.Bot;
+        const ofGame = bot ? null : game;
+
         if (battleId) {
             const existing = await this.battleRepository.findById(battleId);
 
@@ -105,7 +114,7 @@ export class BattleInitUseCase {
             return battle;
         }
 
-        const current = await this.battleRepository.findActiveByProfileId(profileId);
+        const current = await this.battleRepository.findActiveByProfileId(profileId, ofGame);
 
         if (current) {
             return this.touched(current, profileId);
@@ -113,7 +122,7 @@ export class BattleInitUseCase {
 
         if (type !== ParticipantTypeEnum.Bot) {
             if (training) {
-                return this.withBots(await this.startAlone(BattleEntity.createNew(profileId, type, false, true)), type);
+                return this.withBots(await this.startAlone(BattleEntity.createNew(profileId, type, false, true, game)), type);
             }
 
         }
@@ -122,7 +131,7 @@ export class BattleInitUseCase {
         let failedJoins = 0;
 
         for (let round = 0; round < MAX_ROUNDS && failedJoins < JOIN_ATTEMPTS; round++) {
-            const candidate = await this.battleRepository.findIncompleteForProfile(profileId, onlyNoBots);
+            const candidate = await this.battleRepository.findIncompleteForProfile(profileId, onlyNoBots, ofGame);
 
             if (candidate) {
                 const battle = await this.join(profileId, candidate.id, type, true);
@@ -135,22 +144,22 @@ export class BattleInitUseCase {
                 continue;
             }
 
-            const created = await this.battleRepository.createIfNoIncomplete(this.newBattle(profileId, type, onlyNoBots), profileId);
+            const created = await this.battleRepository.createIfNoIncomplete(this.newBattle(profileId, type, onlyNoBots, game), profileId);
 
             if (created) {
                 return this.opened(created, profileId, type);
             }
         }
 
-        return this.opened(await this.battleRepository.save(this.newBattle(profileId, type, onlyNoBots)), profileId, type);
+        return this.opened(await this.battleRepository.save(this.newBattle(profileId, type, onlyNoBots, game)), profileId, type);
     }
 
     /**
      * Новая битва для подбора. «Без ботов» (TASK-39) второго игрока не ждёт — сразу
      * MATCHED и уходит в engine; следующий «без ботов» входит в неё добором.
      */
-    private newBattle(profileId: ProfileId, type: ParticipantTypeEnum | null, noBots: boolean): BattleEntity {
-        const battle = BattleEntity.createNew(profileId, type, noBots);
+    private newBattle(profileId: ProfileId, type: ParticipantTypeEnum | null, noBots: boolean, game: GameEnum): BattleEntity {
+        const battle = BattleEntity.createNew(profileId, type, noBots, false, game);
 
         if (noBots) {
             battle.status = new BattleStatus(BattleStatusEnum.Matched);

@@ -5,6 +5,7 @@ import BattlePlayerIds from "../../../domain/battle/value-objects/battle-player-
 import BattleStatusMapper from "./battle/status.mapper";
 import ProfileId from "../../../domain/profile/value-objects/profile-id.vo";
 import BattleId from "../../../domain/battle/value-objects/battle-id.vo";
+import GameEnum from "../../../domain/battle/enums/game.enum";
 
 /**
  * left_player_ids меняют только join и leave (TASK-19), joined_at — только join (TASK-43):
@@ -28,6 +29,7 @@ export class BattleDbMapper {
             status: BattleStatusMapper.toPersistence(battle.status),
             noBots: battle.noBots,
             training: battle.training,
+            game: battle.game,
         };
     }
 
@@ -44,6 +46,7 @@ export class BattleDbMapper {
             updatedAt: battle.updatedAt,
             noBots: battle.noBots,
             training: battle.training,
+            game: battle.game as GameEnum,
         });
     }
 }

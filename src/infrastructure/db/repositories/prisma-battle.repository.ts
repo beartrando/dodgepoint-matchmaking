@@ -9,6 +9,7 @@ import ProfileId from "../../../domain/profile/value-objects/profile-id.vo";
 import BattleStatusEnum from "../../../domain/battle/enums/battle-status.enum";
 import BattleStatusVo from "../../../domain/battle/value-objects/battle-status.vo";
 import ParticipantTypeEnum from "../../../domain/battle/enums/participant-type.enum";
+import GameEnum from "../../../domain/battle/enums/game.enum";
 
 /** Статусы битв в очереди: набирается (CREATED) или идёт (MATCHED). */
 const OPEN_STATUSES = [BattleStatus.Created, BattleStatus.Matched];
@@ -48,11 +49,12 @@ export class PrismaBattleRepository implements BattleRepository {
         return BattleDbMapper.toDomain(result);
     }
 
-    async findActiveByProfileId(profileId: ProfileId): Promise<BattleEntity | null> {
+    async findActiveByProfileId(profileId: ProfileId, game: GameEnum | null = null): Promise<BattleEntity | null> {
         const battle = await this.prisma.battle.findFirst({
             where: {
                 status: {in: OPEN_STATUSES},
                 activePlayerIds: {has: profileId.value},
+                ...(game ? {game} : {}),
             },
             orderBy: {createdAt: "desc"},
         });
@@ -60,8 +62,8 @@ export class PrismaBattleRepository implements BattleRepository {
         return battle ? BattleDbMapper.toDomain(battle) : null;
     }
 
-    async findIncompleteForProfile(profileId: ProfileId, noBotsOnly: boolean = false): Promise<BattleEntity | null> {
-        const id = await this.incompleteIdForProfile(this.prisma, profileId, noBotsOnly);
+    async findIncompleteForProfile(profileId: ProfileId, noBotsOnly: boolean = false, game: GameEnum | null = null): Promise<BattleEntity | null> {
+        const id = await this.incompleteIdForProfile(this.prisma, profileId, noBotsOnly, game);
 
         return id ? this.findById(new BattleId(id)) : null;
     }
@@ -74,7 +76,7 @@ export class PrismaBattleRepository implements BattleRepository {
         return this.prisma.$transaction(async tx => {
             await tx.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock(${CREATE_BATTLE_LOCK_KEY}::bigint)`;
 
-            if (await this.incompleteIdForProfile(tx, profileId, battle.noBots)) {
+            if (await this.incompleteIdForProfile(tx, profileId, battle.noBots, battle.game)) {
                 return null;
             }
 
@@ -87,11 +89,13 @@ export class PrismaBattleRepository implements BattleRepository {
     /**
      * Самая старая неполная битва в очереди, где игрок сейчас не активен (TASK-33):
      * прошлая битва (выбыл, вышел сам) тоже подходит. noBotsOnly — только «без ботов» (TASK-39).
+     * game — только битвы этой игры (TASK-60); null — любой.
      */
     private async incompleteIdForProfile(
         client: Pick<PrismaClient, "$queryRaw">,
         profileId: ProfileId,
         noBotsOnly: boolean,
+        game: GameEnum | null,
     ): Promise<string | null> {
         const rows = await client.$queryRaw<Array<{ id: string }>>`
             SELECT "id"
@@ -101,6 +105,7 @@ export class PrismaBattleRepository implements BattleRepository {
               AND NOT (${profileId.value} = ANY("active_player_ids"))
               AND NOT "training"
               AND (NOT ${noBotsOnly}::boolean OR "no_bots")
+              AND (${game}::text IS NULL OR "game"::text = ${game}::text)
             ORDER BY "created_at" ASC
             LIMIT 1
         `;

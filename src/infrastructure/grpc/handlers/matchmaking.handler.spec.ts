@@ -8,6 +8,7 @@ import BattleStatus from "../../../domain/battle/value-objects/battle-status.vo"
 import BattleStatusEnum from "../../../domain/battle/enums/battle-status.enum";
 import ParticipantTypeEnum from "../../../domain/battle/enums/participant-type.enum";
 import {ParticipantType} from "../../../contracts/proto/battle";
+import GameEnum from "../../../domain/battle/enums/game.enum";
 
 function makeBattle(id: string): BattleEntity {
     return BattleEntity.create({
@@ -50,6 +51,7 @@ describe('MatchmakingHandler', () => {
             false,
             false,
             false,
+            GameEnum.Dodgepoint,
         );
     });
 
@@ -65,7 +67,7 @@ describe('MatchmakingHandler', () => {
         const [err, result] = await runInit({profileId: 'bot-1', battleId: '', type: ParticipantType.PARTICIPANT_TYPE_BOT});
 
         expect(err).toBeNull();
-        expect(useCase.execute).toHaveBeenCalledWith(expect.anything(), null, ParticipantTypeEnum.Bot, false, false, false);
+        expect(useCase.execute).toHaveBeenCalledWith(expect.anything(), null, ParticipantTypeEnum.Bot, false, false, false, GameEnum.Dodgepoint);
         expect(result.properties.botIds).toEqual(['bot-1']);
         expect(result.properties.activePlayerIds).toEqual(['bot-1']);
     });
